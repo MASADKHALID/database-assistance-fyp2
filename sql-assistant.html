@@ -1,0 +1,2082 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SQL Assistant</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg-primary: #ffffff; --bg-secondary: #f5f5f4; --bg-tertiary: #efede8;
+    --text-primary: #1a1a18; --text-secondary: #6b6b67; --text-hint: #a0a09b;
+    --border-light: rgba(0,0,0,0.08); --border-mid: rgba(0,0,0,0.14);
+    --accent: #534AB7; --accent-bg: #EEEDFE; --accent-text: #534AB7;
+    --success: #639922; --danger-bg: #FCEBEB; --danger-text: #A32D2D;
+    --danger-border: rgba(162,45,45,0.25); --radius-md: 8px; --radius-lg: 12px;
+    --font: 'DM Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg-primary: #1e1e1c; --bg-secondary: #262624; --bg-tertiary: #2c2c29;
+      --text-primary: #e8e8e2; --text-secondary: #9a9a94; --text-hint: #5f5f5b;
+      --border-light: rgba(255,255,255,0.07); --border-mid: rgba(255,255,255,0.12);
+      --accent: #7F77DD; --accent-bg: #26215C; --accent-text: #AFA9EC;
+      --success: #97C459; --danger-bg: #2a1515; --danger-text: #F09595;
+      --danger-border: rgba(240,149,149,0.2);
+    }
+  }
+  html, body { height: 100%; }
+  body { font-family: var(--font); background: var(--bg-tertiary); color: var(--text-primary); font-size: 14px; line-height: 1.6; height: 100vh; overflow: hidden; }
+  .root { display: flex; flex-direction: column; height: 100vh; }
+  .topbar { display: flex; align-items: center; gap: 10px; padding: 11px 16px; background: var(--bg-primary); border-bottom: 0.5px solid var(--border-light); flex-shrink: 0; z-index: 10; }
+  .topbar-logo { width: 28px; height: 28px; border-radius: 7px; background: var(--accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .topbar-logo svg { width: 15px; height: 15px; fill: none; stroke: #fff; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .topbar-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+  .topbar-right { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--text-secondary); }
+  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-hint); display: inline-block; transition: background 0.3s; flex-shrink: 0; }
+  .db-type-icon { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; color: var(--text-secondary); flex-shrink: 0; }
+  .db-type-icon svg { width: 15px; height: 15px; display: block; }
+  .status-dot.on { background: var(--success); }
+  .main { display: flex; flex: 1; overflow: hidden; }
+  .sidebar { width: 260px; min-width: 200px; background: var(--bg-primary); border-right: 0.5px solid var(--border-light); display: flex; flex-direction: column; overflow-y: auto; flex-shrink: 0; }
+  .sidebar-section-label { padding: 14px 14px 6px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-hint); }
+  .field-group { padding: 0 12px 4px; }
+  .field-group label { display: block; font-size: 11.5px; color: var(--text-secondary); margin-bottom: 3px; margin-top: 9px; }
+  .field-group input, .field-group select { width: 100%; font-size: 13px; font-family: var(--font); padding: 7px 10px; border-radius: var(--radius-md); border: 0.5px solid var(--border-light); background: var(--bg-secondary); color: var(--text-primary); outline: none; transition: border-color 0.15s; }
+  .field-group input::placeholder { color: var(--text-hint); }
+  .field-group input:focus, .field-group select:focus { border-color: var(--accent); }
+  .conn-btn { display: block; margin: 10px 12px 4px; padding: 8px 12px; width: calc(100% - 24px); border-radius: var(--radius-md); border: 0.5px solid var(--border-mid); background: transparent; color: var(--text-primary); font-size: 13px; font-weight: 500; font-family: var(--font); cursor: pointer; text-align: center; transition: background 0.15s; }
+  .conn-btn:hover { background: var(--bg-secondary); }
+  .conn-btn.saved { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .conn-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .conn-status { padding: 4px 14px 10px; font-size: 11px; min-height: 22px; line-height: 1.6; }
+  .divider { height: 0.5px; background: var(--border-light); margin: 6px 0; }
+  .history-list { flex: 1; padding-bottom: 12px; }
+  .history-item { padding: 7px 14px; font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-radius: 6px; margin: 1px 8px; transition: background 0.12s, color 0.12s; }
+  .history-item:hover { background: var(--bg-secondary); color: var(--text-primary); }
+  .history-item::before { content: "›"; margin-right: 6px; color: var(--text-hint); }
+  .chat-area { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+  .messages { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 20px 22px; display: flex; flex-direction: column; gap: 16px; scroll-behavior: smooth; }
+  .empty-state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: var(--text-secondary); padding: 40px 20px; }
+  .empty-icon { width: 40px; height: 40px; border-radius: 10px; background: var(--accent-bg); display: flex; align-items: center; justify-content: center; margin-bottom: 4px; }
+  .empty-icon svg { width: 20px; height: 20px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .empty-title { font-size: 15px; font-weight: 600; color: var(--text-primary); }
+  .empty-sub { font-size: 13px; text-align: center; max-width: 280px; line-height: 1.5; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 10px; }
+  .chip { padding: 5px 12px; border-radius: 20px; border: 0.5px solid var(--border-mid); font-size: 12px; color: var(--text-secondary); background: var(--bg-primary); cursor: pointer; transition: background 0.12s, color 0.12s; font-family: var(--font); }
+  .chip:hover { background: var(--bg-secondary); color: var(--text-primary); }
+  .chip-special { background: var(--accent-bg); color: var(--accent-text); border-color: var(--accent); font-weight: 500; }
+  .chip-special:hover { background: var(--accent); color: #fff; }
+
+  /* Responsive Schema Suggestion Bar */
+  .suggestion-bar {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 16px;
+    background: var(--bg-primary);
+    border-top: 0.5px solid var(--border-light);
+    overflow-x: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+  .suggestion-bar::-webkit-scrollbar { display: none; }
+  .suggestion-bar.visible { display: flex; }
+  .suggestion-bar.collapsed .sug-chip,
+  .suggestion-bar.collapsed .sug-clear-btn { display: none !important; }
+  .sug-toggle-btn {
+    flex: 0 0 auto;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 0.5px solid var(--border-light);
+    background: transparent;
+    color: var(--text-hint);
+    font-size: 11px;
+    font-family: var(--font);
+    cursor: pointer;
+  }
+  .sug-toggle-btn:hover { background: var(--bg-secondary); color: var(--text-secondary); }
+  .sug-chip {
+    flex: 0 0 auto;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 0.5px solid var(--border-mid);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-family: var(--font);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .sug-chip:hover {
+    background: var(--accent-bg);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  .sug-chip.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .sug-chip.viz { border-style: dashed; }
+  .sug-clear-btn {
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 0.5px solid var(--border-mid);
+    background: transparent;
+    color: var(--text-hint);
+    font-size: 11px;
+    font-family: var(--font);
+    cursor: pointer;
+  }
+  .sug-clear-btn:hover {
+    color: var(--danger-text);
+    border-color: var(--danger-border);
+    background: var(--danger-bg);
+  }
+
+  /* Word Autocomplete Popup */
+  .input-wrap {
+    position: relative;
+    flex: 1;
+    display: flex;
+  }
+  .input-wrap textarea { width: 100%; }
+  .autocomplete-popup {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 6px);
+    background: var(--bg-primary);
+    border: 0.5px solid var(--border-mid);
+    border-radius: var(--radius-md);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+    max-height: 180px;
+    overflow-y: auto;
+    z-index: 50;
+    display: none;
+  }
+  .autocomplete-popup.open { display: block; }
+  .ac-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    color: var(--text-primary);
+    cursor: pointer;
+    border-bottom: 0.5px solid var(--border-light);
+  }
+  .ac-item:last-child { border-bottom: none; }
+  .ac-item:hover, .ac-item.selected {
+    background: var(--accent-bg);
+    color: var(--accent-text);
+  }
+  .ac-kind {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--text-hint);
+    letter-spacing: 0.04em;
+  }
+
+  /* Card Export & Pin Buttons */
+  .card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .mini-action-btn {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 5px;
+    border: 0.5px solid var(--border-mid);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-family: var(--font);
+    transition: background 0.12s, color 0.12s, border-color 0.12s;
+  }
+  .mini-action-btn:hover {
+    background: var(--accent-bg);
+    color: var(--accent-text);
+    border-color: var(--accent);
+  }
+  .mini-action-btn.pinned {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  /* Floating Report Builder Button */
+  .float-report-btn {
+    position: fixed;
+    right: 20px;
+    bottom: 26px;
+    height: 40px;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: var(--bg-primary);
+    color: var(--accent-text);
+    border: 1px solid var(--accent);
+    font-size: 12.5px;
+    font-weight: 600;
+    font-family: var(--font);
+    cursor: pointer;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.16);
+    z-index: 99;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .float-report-btn:hover {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  /* Slide-out Report Builder Drawer */
+  .report-drawer {
+    position: fixed;
+    top: 0;
+    right: -360px;
+    width: 340px;
+    max-width: 92vw;
+    height: 100vh;
+    background: var(--bg-primary);
+    border-left: 0.5px solid var(--border-mid);
+    box-shadow: -8px 0 28px rgba(0,0,0,0.18);
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    transition: right 0.22s ease;
+  }
+  .report-drawer.open { right: 0; }
+  .report-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 0.5px solid var(--border-light);
+  }
+  .report-drawer-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+  .report-controls {
+    padding: 10px 16px;
+    border-bottom: 0.5px solid var(--border-light);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: var(--bg-secondary);
+  }
+  .report-layout-toggle { display: flex; gap: 6px; }
+  .layout-opt {
+    flex: 1;
+    padding: 6px 8px;
+    font-size: 11.5px;
+    font-family: var(--font);
+    border-radius: 6px;
+    border: 0.5px solid var(--border-mid);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .layout-opt.active {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  .report-items {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .pinned-item {
+    border: 0.5px solid var(--border-light);
+    border-radius: var(--radius-md);
+    padding: 9px 11px;
+    background: var(--bg-secondary);
+    font-size: 12px;
+  }
+  .pinned-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .pinned-item-meta {
+    font-size: 11px;
+    color: var(--text-hint);
+    margin-top: 3px;
+  }
+  .report-drawer-footer {
+    padding: 12px 16px;
+    border-top: 0.5px solid var(--border-light);
+    display: flex;
+    gap: 8px;
+  }
+  .report-export-btn {
+    flex: 1;
+    padding: 9px 12px;
+    border: none;
+    border-radius: var(--radius-md);
+    background: var(--accent);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: var(--font);
+    cursor: pointer;
+  }
+  .report-export-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  /* Schema diagram modal */
+  .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .modal-box { background: var(--bg-primary); border-radius: 12px; border: 0.5px solid var(--border-light); width: 100%; max-width: 900px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+  .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 0.5px solid var(--border-light); flex-shrink: 0; }
+  .modal-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+  .modal-close { width: 28px; height: 28px; border-radius: 6px; border: none; background: var(--bg-secondary); color: var(--text-secondary); font-size: 16px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .modal-close:hover { background: var(--border-light); }
+  .modal-body { flex: 1; overflow-y: auto; padding: 18px; }
+  .modal-loading { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 13px; padding: 20px 0; }
+
+  /* Schema diagram table cards */
+  .schema-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .schema-card { border: 0.5px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; }
+  .schema-card-header { background: var(--accent); color: #fff; padding: 7px 11px; font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .schema-card-header svg { width: 12px; height: 12px; fill: none; stroke: #fff; stroke-width: 2; flex-shrink: 0; }
+  .schema-card-body { background: var(--bg-primary); }
+  .schema-col-row { display: flex; align-items: center; justify-content: space-between; padding: 5px 11px; border-bottom: 0.5px solid var(--border-light); font-size: 11.5px; gap: 8px; }
+  .schema-col-row:last-child { border-bottom: none; }
+  .schema-col-name { color: var(--text-primary); font-weight: 500; font-family: var(--font-mono); }
+  .schema-col-type { color: var(--text-hint); font-size: 10.5px; font-family: var(--font-mono); }
+  .badge-pk { background: var(--accent-bg); color: var(--accent-text); font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; }
+  .badge-fk { background: #FFF3E0; color: #E65100; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; }
+  .schema-fk-section { padding: 6px 11px; background: var(--bg-secondary); border-top: 0.5px solid var(--border-light); }
+  .schema-fk-title { font-size: 10px; font-weight: 600; color: var(--text-hint); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 3px; }
+  .schema-fk-item { font-size: 11px; color: var(--text-secondary); font-family: var(--font-mono); line-height: 1.6; }
+  .schema-fk-arrow { color: var(--accent); }
+  .schema-summary { display: flex; gap: 16px; margin-bottom: 16px; flex-wrap: wrap; }
+  .schema-stat { background: var(--bg-secondary); border: 0.5px solid var(--border-light); border-radius: var(--radius-md); padding: 10px 16px; font-size: 12px; color: var(--text-secondary); }
+  .schema-stat strong { display: block; font-size: 22px; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
+  .schema-error { color: var(--danger-text); background: var(--danger-bg); border: 0.5px solid var(--danger-border); border-radius: var(--radius-md); padding: 12px 16px; font-size: 13px; }
+  .bubble-row { display: flex; align-items: flex-start; gap: 9px; width: 100%; }
+  .bubble-row.user { flex-direction: row-reverse; }
+  .avatar { width: 27px; height: 27px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; flex-shrink: 0; }
+  .avatar.ai { background: var(--accent-bg); color: var(--accent-text); }
+  .avatar.user { background: var(--bg-secondary); color: var(--text-secondary); border: 0.5px solid var(--border-light); }
+  .bubble { max-width: 100%; width: 100%; display: flex; flex-direction: column; gap: 8px; }
+  .bubble-row.user .bubble { align-items: flex-end; }
+  .msg { padding: 9px 13px; border-radius: var(--radius-lg); font-size: 13.5px; line-height: 1.55; color: var(--text-primary); background: var(--bg-primary); border: 0.5px solid var(--border-light); }
+  .msg.user-msg { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .sql-block { background: var(--bg-secondary); border: 0.5px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; width: 100%; max-width: 580px; }
+  .sql-block-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 11px; border-bottom: 0.5px solid var(--border-light); }
+  .sql-block-label { font-size: 10.5px; font-weight: 600; color: var(--text-hint); letter-spacing: 0.06em; text-transform: uppercase; }
+  .copy-btn { font-size: 11px; color: var(--text-secondary); background: none; border: none; cursor: pointer; padding: 2px 7px; border-radius: 4px; font-family: var(--font); transition: background 0.12s; }
+  .copy-btn:hover { background: var(--border-light); }
+  .run-btn { font-size: 11px; color: #fff; background: var(--accent); border: none; cursor: pointer; padding: 3px 10px; border-radius: 4px; font-family: var(--font); font-weight: 500; transition: opacity 0.12s; }
+  .run-btn:hover { opacity: 0.85; }
+  .run-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  .run-result { border-top: 0.5px solid var(--border-light); }
+  .sql-code { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.65; padding: 10px 12px; color: var(--text-primary); white-space: pre-wrap; word-break: break-all; }
+  .kw { color: var(--accent); font-weight: 600; }
+  .result-wrap { width: 100%; border: 0.5px solid var(--border-light); border-radius: var(--radius-md); overflow-x: auto; display: block; }
+  .result-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 11px; background: var(--bg-secondary); border-bottom: 0.5px solid var(--border-light); }
+  .result-label { font-size: 10.5px; font-weight: 600; color: var(--text-hint); letter-spacing: 0.06em; text-transform: uppercase; }
+  .result-count { font-size: 11px; color: var(--text-hint); }
+  .rtable { width: max-content; min-width: 600px; border-collapse: collapse; font-size: 12.5px; background: var(--bg-primary); }
+  .rtable th { padding: 6px 11px; text-align: left; font-weight: 600; color: var(--text-secondary); background: var(--bg-secondary); border-bottom: 0.5px solid var(--border-light); font-size: 11px; white-space: nowrap; }
+  .rtable td { padding: 6px 11px; border-bottom: 0.5px solid var(--border-light); color: var(--text-primary); white-space: nowrap; }
+  .rtable tr:last-child td { border-bottom: none; }
+  .rtable tr:hover td { background: var(--bg-secondary); }
+  .null-val { color: var(--text-hint); font-style: italic; }
+
+  /* Agent thinking steps */
+  .thinking-box { max-width: 580px; border: 0.5px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; }
+  .thinking-header { display: flex; align-items: center; justify-content: space-between; padding: 6px 11px; background: var(--accent-bg); border-bottom: 0.5px solid var(--border-light); cursor: pointer; }
+  .thinking-label { font-size: 10.5px; font-weight: 600; color: var(--accent-text); letter-spacing: 0.06em; text-transform: uppercase; }
+  .thinking-toggle { font-size: 11px; color: var(--accent-text); background: none; border: none; cursor: pointer; font-family: var(--font); }
+  .thinking-steps { padding: 8px 11px; background: var(--bg-secondary); display: none; }
+  .thinking-steps.open { display: block; }
+  .thinking-step { font-size: 11.5px; color: var(--text-secondary); padding: 3px 0; line-height: 1.5; border-bottom: 0.5px solid var(--border-light); }
+  .thinking-step:last-child { border-bottom: none; }
+  .agent-badge { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-bg); color: var(--accent-text); font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 10px; margin-bottom: 6px; width: fit-content; }
+  .retry-badge { display: inline-flex; align-items: center; gap: 4px; background: #FFF3E0; color: #E65100; font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 10px; margin-left: 6px; }
+  .loading-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); padding: 4px 0; }
+  .spinner { width: 13px; height: 13px; border: 1.5px solid var(--border-mid); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.7s linear infinite; flex-shrink: 0; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .error-box { background: var(--danger-bg); border: 0.5px solid var(--danger-border); border-radius: var(--radius-md); padding: 9px 13px; font-size: 13px; color: var(--danger-text); max-width: 580px; line-height: 1.6; }
+  .input-bar { padding: 11px 16px; background: var(--bg-primary); border-top: 0.5px solid var(--border-light); display: flex; gap: 8px; align-items: flex-end; flex-shrink: 0; }
+  .model-select-wrap { display: flex; flex-direction: column; gap: 4px; min-width: 150px; }
+  .model-select-wrap label { font-size: 10.5px; color: var(--text-hint); letter-spacing: 0.06em; text-transform: uppercase; }
+  .model-select-wrap select { width: 100%; font-size: 12px; font-family: var(--font); padding: 8px 10px; border-radius: var(--radius-md); border: 0.5px solid var(--border-light); background: var(--bg-secondary); color: var(--text-primary); outline: none; }
+  .input-bar textarea { flex: 1; resize: none; min-height: 40px; max-height: 120px; padding: 9px 12px; border-radius: var(--radius-lg); border: 0.5px solid var(--border-light); background: var(--bg-secondary); color: var(--text-primary); font-size: 14px; font-family: var(--font); line-height: 1.5; outline: none; overflow-y: auto; transition: border-color 0.15s; }
+  .input-bar textarea::placeholder { color: var(--text-hint); }
+  .input-bar textarea:focus { border-color: var(--accent); }
+  .input-bar textarea:disabled { opacity: 0.45; }
+  .send-btn { width: 36px; height: 36px; border-radius: 50%; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; transition: opacity 0.15s, transform 0.1s; }
+  .send-btn:hover { opacity: 0.85; }
+  .send-btn:active { transform: scale(0.95); }
+  .send-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+  .send-btn svg { width: 15px; height: 15px; fill: #fff; }
+
+  /* Sidebar toggle */
+  .sidebar-toggle-btn {
+    width: 28px; height: 28px; border-radius: 6px; border: none;
+    background: transparent; color: var(--text-secondary);
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; flex-shrink: 0; transition: background 0.15s, transform 0.2s;
+  }
+  .sidebar-toggle-btn:hover { background: var(--bg-secondary); }
+  .sidebar-toggle-btn svg {
+    width: 15px; height: 15px; fill: none; stroke: currentColor;
+    stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .sidebar-toggle-btn.collapsed svg { transform: rotate(180deg); }
+
+  .sidebar { transition: margin-left 0.2s ease, opacity 0.15s ease; }
+  .sidebar.hidden { margin-left: -260px; opacity: 0; pointer-events: none; }
+
+  /* Floating schema button */
+  .float-schema-btn {
+    position: fixed;
+    right: 20px;
+    bottom: 80px;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    font-size: 18px;
+    cursor: pointer;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.2);
+    z-index: 99;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.15s, opacity 0.15s;
+  }
+  .float-schema-btn:hover { transform: scale(1.1); opacity: 0.9; }
+
+  /* Right-side animated Diagnostic Agent bot */
+  .diag-bot-dock {
+    position: fixed;
+    right: 14px;
+    bottom: 136px;
+    z-index: 98;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    user-select: none;
+  }
+  .diag-bot-stage {
+    position: relative;
+    width: 112px;
+    height: 116px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    border-radius: 22px;
+    padding: 6px;
+    background: radial-gradient(circle at 50% 58%, rgba(83, 74, 183, 0.18), transparent 72%);
+    transition: background 0.25s ease, transform 0.2s ease;
+  }
+  .diag-bot-stage:hover { transform: scale(1.04); }
+  .diag-bot-img {
+    width: 102px;
+    height: 102px;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.16));
+    animation: botFloatIdle 3.2s ease-in-out infinite;
+    transition: filter 0.25s ease;
+  }
+  .diag-bot-pulse-ring {
+    position: absolute;
+    inset: 4px;
+    border-radius: 20px;
+    border: 1.5px solid rgba(83, 74, 183, 0.35);
+    pointer-events: none;
+    animation: botRingIdle 2.8s ease-in-out infinite;
+  }
+  .diag-bot-pill {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: var(--bg-primary);
+    color: var(--accent-text);
+    border: 0.5px solid var(--border-mid);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    cursor: pointer;
+    transition: all 0.2s ease;
+  }
+  .diag-bot-note {
+    position: fixed;
+    right: 134px;
+    bottom: 152px;
+    width: 240px;
+    background: var(--bg-primary);
+    border: 0.5px solid var(--border-mid);
+    border-radius: var(--radius-lg);
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-primary);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+    z-index: 101;
+    display: none;
+  }
+  .diag-bot-note.open { display: block; }
+  .diag-bot-note-title {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--accent-text);
+    margin-bottom: 4px;
+  }
+
+  /* Default / Success state */
+  .diag-bot-dock.state-default .diag-bot-stage {
+    background: radial-gradient(circle at 50% 58%, rgba(99, 153, 34, 0.22), transparent 72%);
+  }
+  .diag-bot-dock.state-default .diag-bot-img {
+    animation: botSuccessHop 0.65s ease, botFloatIdle 3.2s ease-in-out 0.65s infinite;
+    filter: drop-shadow(0 8px 16px rgba(99, 153, 34, 0.28));
+  }
+  .diag-bot-dock.state-default .diag-bot-pulse-ring {
+    border-color: rgba(99, 153, 34, 0.45);
+  }
+  .diag-bot-dock.state-default .diag-bot-pill {
+    color: var(--success);
+    border-color: rgba(99, 153, 34, 0.35);
+  }
+
+  /* Thinking / Checking state */
+  .diag-bot-dock.state-thinking .diag-bot-img {
+    animation: botScanTilt 0.9s ease-in-out infinite;
+    filter: drop-shadow(0 8px 16px rgba(83, 74, 183, 0.35));
+  }
+  .diag-bot-dock.state-thinking .diag-bot-pulse-ring {
+    border-color: var(--accent);
+    animation: botRingScan 1.1s linear infinite;
+  }
+
+  /* Error / Diagnostic alert state */
+  .diag-bot-dock.state-error .diag-bot-stage {
+    background: radial-gradient(circle at 50% 58%, rgba(217, 119, 6, 0.28), rgba(163, 45, 45, 0.16) 55%, transparent 75%);
+  }
+  .diag-bot-dock.state-error .diag-bot-img {
+    animation: botAlertShake 0.55s ease-in-out 2, botFloatAlert 2.2s ease-in-out 1.1s infinite;
+    filter: drop-shadow(0 8px 18px rgba(217, 119, 6, 0.42));
+  }
+  .diag-bot-dock.state-error .diag-bot-pulse-ring {
+    border-color: #d97706;
+    animation: botRingAlert 1.2s ease-in-out infinite;
+  }
+  .diag-bot-dock.state-error .diag-bot-pill {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger-border);
+  }
+
+  @keyframes botFloatIdle {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    50% { transform: translateY(-5px) rotate(1.2deg); }
+  }
+  @keyframes botSuccessHop {
+    0% { transform: scale(1) translateY(0); }
+    35% { transform: scale(1.07) translateY(-9px); }
+    65% { transform: scale(0.98) translateY(0); }
+    100% { transform: scale(1) translateY(-3px); }
+  }
+  @keyframes botScanTilt {
+    0%, 100% { transform: translateY(-2px) rotate(-3deg); }
+    50% { transform: translateY(-5px) rotate(3deg); }
+  }
+  @keyframes botAlertShake {
+    0%, 100% { transform: translateX(0) rotate(0deg); }
+    20% { transform: translateX(-5px) rotate(-4deg); }
+    40% { transform: translateX(5px) rotate(4deg); }
+    60% { transform: translateX(-4px) rotate(-2.5deg); }
+    80% { transform: translateX(4px) rotate(2.5deg); }
+  }
+  @keyframes botFloatAlert {
+    0%, 100% { transform: translateY(0px) scale(1.02); }
+    50% { transform: translateY(-4px) scale(1.04); }
+  }
+  @keyframes botRingIdle {
+    0%, 100% { transform: scale(0.98); opacity: 0.45; }
+    50% { transform: scale(1.03); opacity: 0.85; }
+  }
+  @keyframes botRingScan {
+    0% { transform: scale(0.96); opacity: 0.9; }
+    100% { transform: scale(1.08); opacity: 0.15; }
+  }
+  @keyframes botRingAlert {
+    0%, 100% { transform: scale(0.97); opacity: 0.95; }
+    50% { transform: scale(1.06); opacity: 0.45; }
+  }
+
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-mid); border-radius: 3px; }
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+<div class="root">
+  <div class="diag-bot-dock" id="diagBotDock" title="Diagnostic Agent — click for status">
+    <div class="diag-bot-stage" onclick="toggleDiagNote()">
+      <span class="diag-bot-pulse-ring"></span>
+      <img src="diag-bot.png" alt="Diagnostic Agent Bot" class="diag-bot-img" id="diagBotImg" />
+    </div>
+    <button type="button" class="diag-bot-pill" id="diagBotPill" onclick="toggleDiagNote()">
+      Diag Agent · Ready
+    </button>
+  </div>
+  <div class="diag-bot-note" id="diagBotNote">
+    <div class="diag-bot-note-title">Diagnostic Agent</div>
+    <div id="diagBotMessage">Default mode active. Watching queries and database responses for issues.</div>
+  </div>
+
+  <button class="float-schema-btn" onclick="showSchemaDiagram()" title="View Schema Diagram">
+    📊
+  </button>
+
+  <button class="float-report-btn" onclick="toggleReportDrawer()" id="floatReportBtn" title="Open Report Builder">
+    📌 Report (<span id="pinCount">0</span>)
+  </button>
+
+  <aside class="report-drawer" id="reportDrawer" aria-label="Report Builder">
+    <div class="report-drawer-header">
+      <span class="report-drawer-title">📌 Report Builder</span>
+      <button class="modal-close" onclick="toggleReportDrawer()">&#x2715;</button>
+    </div>
+    <div class="report-controls">
+      <div style="font-size:11px;color:var(--text-hint);text-transform:uppercase;letter-spacing:0.05em;">PDF Layout Mode</div>
+      <div class="report-layout-toggle">
+        <button type="button" class="layout-opt active" id="layoutDetailed" onclick="setReportLayout('detailed')">
+          1 per Page (Detailed)
+        </button>
+        <button type="button" class="layout-opt" id="layoutCompact" onclick="setReportLayout('compact')">
+          2 per Page (Dashboard)
+        </button>
+      </div>
+    </div>
+    <div class="report-items" id="reportItemsList">
+      <div style="font-size:12px;color:var(--text-hint);text-align:center;padding:24px 8px;">
+        No pinned items yet.<br/>Click <b>📌 Pin</b> on any query result to add it here.
+      </div>
+    </div>
+    <div class="report-drawer-footer">
+      <button type="button" class="mini-action-btn" onclick="clearPinnedReport()">Clear All</button>
+      <button type="button" class="report-export-btn" id="exportReportBtn" onclick="exportPinnedReport()" disabled>
+        Download / Print PDF
+      </button>
+    </div>
+  </aside>
+
+  <div class="topbar">
+    <button class="sidebar-toggle-btn" id="sidebarToggleBtn" onclick="toggleSidebar()" title="Toggle sidebar">
+      <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+    <div class="topbar-logo">
+      <svg viewBox="0 0 24 24"><polyline points="4 6 20 6"/><polyline points="4 12 14 12"/><polyline points="4 18 17 18"/><circle cx="19" cy="19" r="3.5"/><line x1="21.5" y1="21.5" x2="23" y2="23"/></svg>
+    </div>
+    <span class="topbar-title">SQL Assistant</span>
+    <div class="topbar-right">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="db-type-icon" id="dbTypeIcon" aria-hidden="true"></span>
+      <span id="statusLabel">Not connected</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="sidebar">
+      <div class="sidebar-section-label">Database Connection</div>
+      <div class="field-group" id="serverFields">
+        <label>Database Type</label>
+        <select id="dbType">
+          <option value="mysql">MySQL</option>
+          <option value="mssql">Microsoft SQL Server</option>
+          <option value="snowflake">Snowflake</option>
+          <option value="excel">Excel (.xlsx)</option>
+          <option value="csv">CSV</option>
+        </select>
+        <label>Host</label>
+        <input type="text" id="dbHost" placeholder="localhost" />
+        <label>Port</label>
+        <input type="text" id="dbPort" placeholder="3306" />
+        <label>Username</label>
+        <input type="text" id="dbUser" placeholder="root" />
+        <label>Password</label>
+        <input type="password" id="dbPass" placeholder="••••••••" />
+        <label>Database Name</label>
+        <input type="text" id="dbName" placeholder="my_database" />
+      </div>
+      <div class="field-group" id="fileFields" style="display:none">
+        <label>File Path (on this PC)</label>
+        <input type="text" id="dbFilePath" placeholder="C:\Shop\Data\shop.xlsx" />
+        <div style="font-size:11px;color:var(--text-hint);margin-top:4px">
+          The file stays on your computer — nothing is uploaded. The backend re-reads it every time you ask a question.
+        </div>
+      </div>
+      <button class="conn-btn" id="connBtn" onclick="saveConn()">Connect</button>
+      <button class="conn-btn" id="newConnBtn" onclick="resetConnection()" style="border-style:dashed">
+        + New Connection
+      </button>
+      <div class="conn-status" id="connStatus"></div>
+      <div class="divider"></div>
+      <div class="sidebar-section-label">Recent Queries</div>
+      <div class="history-list" id="historyList"></div>
+    </div>
+
+    <div class="chat-area">
+      <div class="messages" id="messages">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="13" y2="13"/><circle cx="19" cy="19" r="4"/><line x1="17.5" y1="19" x2="20.5" y2="19"/><line x1="19" y1="17.5" x2="19" y2="20.5"/></svg>
+          </div>
+          <div class="empty-title">Ask anything about your data</div>
+          <div class="empty-sub">Connect your database, then ask a question in plain English.</div>
+          <div class="chips">
+            <span class="chip" onclick="fillQuery(this)">Show all tables</span>
+            <span class="chip" onclick="fillQuery(this)">Top 10 customers by revenue</span>
+            <span class="chip" onclick="fillQuery(this)">Orders placed this month</span>
+            <span class="chip" onclick="fillQuery(this)">Count rows in each table</span>
+            <span class="chip chip-special" onclick="showSchemaDiagram()">&#128202; Schema Diagram</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Responsive schema-based query suggestion strip -->
+      <div class="suggestion-bar" id="suggestionBar" aria-label="Suggested queries"></div>
+
+      <div class="input-bar">
+        <div class="model-select-wrap">
+          <label for="modelSelect">Model</label>
+          <select id="modelSelect">
+            <option value="auto">⚡ Auto (K-SQL → AI fallback)</option>
+            <option value="openrouter">🌐 OpenRouter</option>
+            <option value="keyword_engine">🔑 K-SQL Engine</option>
+            <option value="viz_engine">📊 Visualization Engine</option>
+            <option value="nlp_engine">🧠 NLP Engine (spaCy + Keyword)</option>
+          </select>
+        </div>
+        <div class="input-wrap">
+          <div class="autocomplete-popup" id="acPopup"></div>
+          <textarea id="queryInput" placeholder="Ask a question in plain English…" rows="1"
+            onkeydown="handleKey(event)" oninput="handleQueryInput(this)" onblur="setTimeout(closeAutocomplete, 120)"></textarea>
+        </div>
+        <button class="send-btn" id="sendBtn" onclick="submitQuery()" title="Run">
+          <svg viewBox="0 0 24 24"><path d="M22 2L11 13"/><path d="M22 2L15 22 11 13 2 9l20-7z"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  let connConfig = {};
+  let queryHistory = [];
+  let isLoading = false;
+  window._activeSchema = null;
+  window._allSchemaChips = [];
+  let _chipOffset = 0;
+  const CHIPS_PER_PAGE = 5;
+  let _activeChipEl = null;
+  let _acMatches = [];
+  let _acIndex = -1;
+
+  // Persistent chart registry & Pin to Report state
+  window._chartInstances = {};
+  window._cardStore = {};
+  window._pinnedReport = [];
+  let _reportLayout = 'detailed';
+
+  const KSQL_KEYWORDS = [
+    'show all from', 'count from', 'total', 'average', 'max', 'min',
+    'from', 'where', 'grouped by', 'joined with', 'inner join', 'left join',
+    'right join', 'full outer join', 'order by', 'ascending', 'descending',
+    'top 5', 'top 10',
+    'as bar chart', 'as horizontal bar chart', 'as pie chart',
+    'as doughnut chart', 'as line chart', 'as area chart',
+    'as polar area chart', 'as radar chart'
+  ];
+
+  const BACKEND_URL = 'http://localhost:8000';
+  const DB_TYPE_ICONS = {
+    mssql: `<svg viewBox="0 0 24 24" fill="none" stroke="#3b82f6" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="4" y="3" width="16" height="6" rx="1.5"/>
+      <rect x="4" y="10.5" width="16" height="5" rx="1.5"/>
+      <path d="M4 17.5v2a1.5 1.5 0 0 0 1.5 1.5h13a1.5 1.5 0 0 0 1.5-1.5v-2"/>
+      <circle cx="8" cy="6" r="1" fill="#3b82f6" stroke="none"/>
+      <circle cx="8" cy="13" r="1" fill="#3b82f6" stroke="none"/>
+    </svg>`,
+    snowflake: `<svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="12" y1="2" x2="12" y2="22"/>
+      <path d="M8.5 5.5 12 9l3.5-3.5"/>
+      <path d="M15.5 18.5 12 15l-3.5 3.5"/>
+      <line x1="3.34" y1="7" x2="20.66" y2="17"/>
+      <path d="M7.8 5.2 7.5 9.5 3.8 11.4"/>
+      <path d="M16.2 18.8l.3-4.3 3.7-1.9"/>
+      <line x1="20.66" y1="7" x2="3.34" y2="17"/>
+      <path d="M20.2 11.4 16.5 9.5l-.3-4.3"/>
+      <path d="M3.8 12.6l3.7 1.9.3 4.3"/>
+    </svg>`,
+    mysql: `<svg viewBox="0 0 24 24" fill="none" stroke="#0ea5e9" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="12" cy="5.5" rx="7.5" ry="3"/>
+      <path d="M4.5 5.5v13c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3v-13"/>
+      <path d="M4.5 12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3"/>
+    </svg>`,
+    excel: `<svg viewBox="0 0 24 24" fill="none" stroke="#16a34a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="9" y1="12" x2="13" y2="16"/>
+      <line x1="13" y1="12" x2="9" y2="16"/>
+    </svg>`,
+    csv: `<svg viewBox="0 0 24 24" fill="none" stroke="#d97706" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+      <polyline points="14 2 14 8 20 8"/>
+      <line x1="8" y1="13" x2="16" y2="13"/>
+      <line x1="8" y1="17" x2="13" y2="17"/>
+    </svg>`,
+    default: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="12" cy="6" rx="7.5" ry="3"/>
+      <path d="M4.5 6v12c0 1.66 3.36 3 7.5 3s7.5-1.34 7.5-3V6"/>
+    </svg>`
+  };
+
+  function updateDbIcon(dbType, active = true) {
+    const iconEl = document.getElementById('dbTypeIcon');
+    if (!iconEl) return;
+    const key = (dbType || '').toLowerCase();
+    iconEl.innerHTML = DB_TYPE_ICONS[key] || DB_TYPE_ICONS.default;
+    iconEl.style.opacity = active ? '1' : '0.45';
+    iconEl.title = key ? key.toUpperCase() : 'Database';
+  }
+
+  function setBotAnimation(state, pillText, messageText) {
+    const dock = document.getElementById('diagBotDock');
+    const pill = document.getElementById('diagBotPill');
+    const msg  = document.getElementById('diagBotMessage');
+    if (!dock || !pill || !msg) return;
+
+    dock.classList.remove('state-default', 'state-thinking', 'state-error');
+    if (state === 'default') dock.classList.add('state-default');
+    if (state === 'thinking') dock.classList.add('state-thinking');
+    if (state === 'error') dock.classList.add('state-error');
+
+    if (pillText) pill.textContent = pillText;
+    if (messageText) msg.textContent = messageText;
+  }
+
+  function toggleDiagNote() {
+    const note = document.getElementById('diagBotNote');
+    if (note) note.classList.toggle('open');
+  }
+
+  // ── Multi-Table Schema Suggestion Bar (rotates in loop) ──────
+  function isNumericType(t) {
+    return /^(INT|BIGINT|SMALLINT|TINYINT|DECIMAL|NUMERIC|FLOAT|DOUBLE|REAL|NUMBER)/i.test(t || '');
+  }
+  function isTextType(t) {
+    return /^(N?VARCHAR|CHAR|TEXT|STRING)/i.test(t || '');
+  }
+  function isDateType(t) {
+    return /^(DATE|DATETIME|TIMESTAMP)/i.test(t || '');
+  }
+  function isBadAggCol(name, pks, fkCols) {
+    const n = (name || '').toLowerCase();
+    if (pks.includes(name) || fkCols.includes(name)) return true;
+    return n === 'id' || n.endsWith('_id') || /(zip|code|phone|contact|fax)/.test(n);
+  }
+  function isBadGroupCol(name) {
+    return /(email|address|description|desc|notes|phone|contact|password)/i.test(name || '');
+  }
+
+  function generateSchemaChips(schema) {
+    const tablesObj = (schema && schema.tables) || {};
+    const tableNames = Object.keys(tablesObj).filter(t => {
+      if (t.toLowerCase() === 'sysdiagrams') return false;
+      return !tablesObj[t].is_system_users;
+    });
+    if (!tableNames.length) return [];
+
+    const buckets = { explore: [], where: [], agg: [], joins: [], viz: [] };
+    const seen = new Set();
+    const pushTo = (bucket, item) => {
+      const key = item.query.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      buckets[bucket].push(item);
+    };
+
+    tableNames.forEach(t => {
+      const meta   = tablesObj[t];
+      const cols   = meta.columns || [];
+      const pks    = meta.primary_key || [];
+      const fkCols = (meta.foreign_keys || []).map(f => f.column);
+
+      const numCol  = cols.find(c => isNumericType(c.type) && !isBadAggCol(c.name, pks, fkCols));
+      const catCol  = cols.find(c => isTextType(c.type) && !isBadGroupCol(c.name));
+      const dateCol = cols.find(c => isDateType(c.type));
+
+      pushTo('explore', { label: `show all from ${t}`, query: `show all from ${t}` });
+      pushTo('explore', { label: `count ${t}`, query: `count from ${t}` });
+
+      if (numCol) {
+        pushTo('where', { label: `${t} where ${numCol.name} > 100`, query: `show all from ${t} where ${numCol.name} greater than 100` });
+        pushTo('agg', { label: `avg ${numCol.name} (${t})`, query: `average ${numCol.name} from ${t}` });
+        pushTo('agg', { label: `top 5 ${t} by ${numCol.name}`, query: `top 5 from ${t} order by ${numCol.name} descending` });
+      }
+      if (catCol) {
+        pushTo('where', { label: `${t} filter ${catCol.name}`, query: `show all from ${t} where ${catCol.name} is not null` });
+        pushTo('agg', { label: `count ${t} by ${catCol.name}`, query: `count from ${t} grouped by ${catCol.name}` });
+      }
+      if (dateCol) {
+        pushTo('where', { label: `${t} recent (${dateCol.name})`, query: `show all from ${t} order by ${dateCol.name} descending` });
+      }
+
+      if (numCol && catCol) {
+        const q = `total ${numCol.name} from ${t} grouped by ${catCol.name}`;
+        pushTo('agg', { label: q, query: q });
+        pushTo('viz', { label: `${t}: ${catCol.name} bar chart`, query: `${q} as bar chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t}: ${catCol.name} horizontal bar`, query: `${q} as horizontal bar chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t}: ${catCol.name} doughnut`, query: `${q} as doughnut chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t}: ${catCol.name} pie chart`, query: `${q} as pie chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t}: ${catCol.name} polar area`, query: `${q} as polar area chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t}: ${catCol.name} radar`, query: `${q} as radar chart`, model: 'viz_engine', viz: true });
+      }
+      if (numCol && dateCol) {
+        const q = `total ${numCol.name} from ${t} grouped by ${dateCol.name}`;
+        pushTo('viz', { label: `${t} trend (line)`, query: `${q} as line chart`, model: 'viz_engine', viz: true });
+        pushTo('viz', { label: `${t} trend (area)`, query: `${q} as area chart`, model: 'viz_engine', viz: true });
+      }
+
+      (meta.foreign_keys || []).forEach(fk => {
+        const refTable = fk.references_table;
+        const refMeta  = tablesObj[refTable];
+        if (!refMeta) return;
+        const refCat = (refMeta.columns || []).find(c => isTextType(c.type) && !isBadGroupCol(c.name));
+        pushTo('joins', { label: `INNER: ${t} ⋈ ${refTable}`, query: `show all from ${t} inner join ${refTable}` });
+        pushTo('joins', { label: `LEFT: ${t} ⟕ ${refTable}`,  query: `show all from ${t} left join ${refTable}` });
+        pushTo('joins', { label: `RIGHT: ${t} ⟖ ${refTable}`, query: `show all from ${t} right join ${refTable}` });
+        pushTo('joins', { label: `FULL: ${t} ⟗ ${refTable}`,  query: `show all from ${t} full outer join ${refTable}` });
+        if (numCol && refCat) {
+          pushTo('joins', {
+            label: `${t} × ${refTable} by ${refCat.name}`,
+            query: `total ${numCol.name} from ${t} left join ${refTable} grouped by ${refCat.name}`
+          });
+        }
+      });
+    });
+
+    if (buckets.joins.length === 0 && tableNames.length >= 2) {
+      for (let i = 0; i < tableNames.length; i++) {
+        for (let j = i + 1; j < tableNames.length; j++) {
+          const t1 = tableNames[i], t2 = tableNames[j];
+          const cols1 = (tablesObj[t1].columns || []).map(c => c.name.toLowerCase());
+          const cols2 = (tablesObj[t2].columns || []).map(c => c.name.toLowerCase());
+          const shared = cols1.find(c => c.endsWith('_id') && cols2.includes(c));
+          if (shared) {
+            pushTo('joins', { label: `INNER: ${t1} ⋈ ${t2}`, query: `show all from ${t1} inner join ${t2}` });
+            pushTo('joins', { label: `LEFT: ${t1} ⟕ ${t2}`,  query: `show all from ${t1} left join ${t2}` });
+            pushTo('joins', { label: `RIGHT: ${t1} ⟖ ${t2}`, query: `show all from ${t1} right join ${t2}` });
+            pushTo('joins', { label: `FULL: ${t1} ⟗ ${t2}`,  query: `show all from ${t1} full outer join ${t2}` });
+          }
+        }
+      }
+    }
+
+    const mixed = [];
+    const order = ['joins', 'where', 'agg', 'viz', 'explore'];
+    const maxLen = Math.max(...order.map(k => buckets[k].length));
+    for (let i = 0; i < maxLen; i++) {
+      for (const k of order) {
+        if (buckets[k][i]) mixed.push(buckets[k][i]);
+      }
+    }
+    return mixed;
+  }
+
+  function renderSuggestionBar(schema, resetOffset = true) {
+    const bar = document.getElementById('suggestionBar');
+    if (!bar) return;
+
+    if (schema) window._allSchemaChips = generateSchemaChips(schema);
+    if (resetOffset) _chipOffset = 0;
+
+    const pool = window._allSchemaChips || [];
+    if (!pool.length) {
+      bar.innerHTML = '';
+      bar.classList.remove('visible');
+      return;
+    }
+
+    const pageChips = [];
+    for (let i = 0; i < Math.min(CHIPS_PER_PAGE, pool.length); i++) {
+      pageChips.push(pool[(_chipOffset + i) % pool.length]);
+    }
+
+    bar.innerHTML = '';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'sug-toggle-btn';
+    toggleBtn.title = 'Show/hide suggestions';
+    const isCollapsed = bar.classList.contains('collapsed');
+    toggleBtn.textContent = isCollapsed ? '▸ Ideas' : '▾';
+    toggleBtn.onclick = () => {
+      bar.classList.toggle('collapsed');
+      toggleBtn.textContent = bar.classList.contains('collapsed') ? '▸ Ideas' : '▾';
+    };
+    bar.appendChild(toggleBtn);
+
+    pageChips.forEach(item => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sug-chip' + (item.viz ? ' viz' : '');
+      btn.textContent = item.label;
+      btn.title = item.query;
+      btn.onclick = () => onChipClick(btn, item);
+      bar.appendChild(btn);
+    });
+
+    if (pool.length > CHIPS_PER_PAGE) {
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'sug-toggle-btn';
+      moreBtn.title = 'Show next prompt ideas';
+      moreBtn.textContent = '↻ More';
+      moreBtn.onclick = () => rotateSuggestionIdeas();
+      bar.appendChild(moreBtn);
+    }
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'sug-clear-btn';
+    clearBtn.id = 'sugClearBtn';
+    clearBtn.textContent = '✕ Clear';
+    clearBtn.style.display = 'none';
+    clearBtn.onclick = () => clearSuggestionSelection(true);
+    bar.appendChild(clearBtn);
+
+    bar.classList.add('visible');
+  }
+
+  function rotateSuggestionIdeas() {
+    const pool = window._allSchemaChips || [];
+    if (pool.length <= CHIPS_PER_PAGE) return;
+    _chipOffset = (_chipOffset + CHIPS_PER_PAGE) % pool.length;
+    clearSuggestionSelection(false);
+    renderSuggestionBar(null, false);
+  }
+
+  function hideSuggestionBar() {
+    const bar = document.getElementById('suggestionBar');
+    if (!bar) return;
+    window._allSchemaChips = [];
+    _chipOffset = 0;
+    clearSuggestionSelection(false);
+    bar.innerHTML = '';
+    bar.classList.remove('visible');
+  }
+
+  function onChipClick(btn, item) {
+    const ta = document.getElementById('queryInput');
+    const clearBtn = document.getElementById('sugClearBtn');
+
+    if (_activeChipEl === btn) {
+      clearSuggestionSelection(true);
+      return;
+    }
+
+    if (_activeChipEl) _activeChipEl.classList.remove('active');
+    _activeChipEl = btn;
+    btn.classList.add('active');
+
+    ta.value = item.query;
+    autoResize(ta);
+    ta.focus();
+    closeAutocomplete();
+
+    if (item.model) {
+      const sel = document.getElementById('modelSelect');
+      if (sel) sel.value = item.model;
+    }
+    if (clearBtn) clearBtn.style.display = 'inline-block';
+  }
+
+  function clearSuggestionSelection(clearInput = false) {
+    if (_activeChipEl) {
+      _activeChipEl.classList.remove('active');
+      _activeChipEl = null;
+    }
+    const clearBtn = document.getElementById('sugClearBtn');
+    if (clearBtn) clearBtn.style.display = 'none';
+    if (clearInput) {
+      const ta = document.getElementById('queryInput');
+      ta.value = '';
+      autoResize(ta);
+      ta.focus();
+      closeAutocomplete();
+    }
+  }
+
+  async function fetchSchemaSuggestions() {
+    if (!isConnected()) return;
+    try {
+      const res = await fetch(BACKEND_URL + '/schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(connConfig)
+      });
+      const data = await res.json();
+      if (res.ok && !data.error) {
+        window._activeSchema = data;
+        renderSuggestionBar(data, true);
+      }
+    } catch (e) {}
+  }
+
+  // ── Schema-Aware Word Autocomplete ───────────────────────────
+  function buildAutocompleteDict() {
+    const items = [];
+    const seen = new Set();
+    const add = (text, kind) => {
+      const k = text.toLowerCase();
+      if (!text || seen.has(k)) return;
+      seen.add(k);
+      items.push({ text, kind });
+    };
+
+    const tables = (window._activeSchema && window._activeSchema.tables) || {};
+    Object.keys(tables).forEach(t => {
+      if (t.toLowerCase() === 'sysdiagrams' || tables[t].is_system_users) return;
+      add(t, 'table');
+      (tables[t].columns || []).forEach(c => add(c.name, 'column'));
+    });
+
+    KSQL_KEYWORDS.forEach(kw => add(kw, 'keyword'));
+    return items;
+  }
+
+  function getCurrentWordInfo(ta) {
+    const pos = ta.selectionStart || 0;
+    const before = ta.value.slice(0, pos);
+    const match = before.match(/([a-zA-Z0-9_]+)$/);
+    if (!match) return null;
+    return { word: match[1], start: pos - match[1].length, end: pos };
+  }
+
+  function updateAutocomplete(ta) {
+    const popup = document.getElementById('acPopup');
+    if (!popup) return;
+    const info = getCurrentWordInfo(ta);
+    if (!info || info.word.length < 2) {
+      closeAutocomplete();
+      return;
+    }
+
+    const q = info.word.toLowerCase();
+    const dict = buildAutocompleteDict();
+    _acMatches = dict
+      .filter(item => item.text.toLowerCase().includes(q) && item.text.toLowerCase() !== q)
+      .sort((a, b) => {
+        const aStarts = a.text.toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = b.text.toLowerCase().startsWith(q) ? 0 : 1;
+        return aStarts - bStarts || a.text.length - b.text.length;
+      })
+      .slice(0, 7);
+
+    if (!_acMatches.length) {
+      closeAutocomplete();
+      return;
+    }
+
+    _acIndex = 0;
+    popup.innerHTML = _acMatches.map((m, i) =>
+      `<div class="ac-item${i === 0 ? ' selected' : ''}" onmousedown="applyAutocomplete(${i}, event)">
+        <span>${esc(m.text)}</span>
+        <span class="ac-kind">${m.kind}</span>
+      </div>`
+    ).join('');
+    popup.classList.add('open');
+  }
+
+  function applyAutocomplete(index, e) {
+    if (e) e.preventDefault();
+    const ta = document.getElementById('queryInput');
+    const item = _acMatches[index];
+    const info = getCurrentWordInfo(ta);
+    if (!item || !info) return;
+
+    const after = ta.value.slice(info.end);
+    ta.value = ta.value.slice(0, info.start) + item.text + (after.startsWith(' ') ? '' : ' ') + after;
+    const newPos = info.start + item.text.length + 1;
+    ta.setSelectionRange(newPos, newPos);
+    autoResize(ta);
+    ta.focus();
+    closeAutocomplete();
+  }
+
+  function closeAutocomplete() {
+    const popup = document.getElementById('acPopup');
+    if (popup) popup.classList.remove('open');
+    _acMatches = [];
+    _acIndex = -1;
+  }
+
+  function handleQueryInput(el) {
+    autoResize(el);
+    if (!el.value.trim()) clearSuggestionSelection(false);
+    updateAutocomplete(el);
+  }
+
+  // ── Persistent Charts & Pin-to-Report Builder ────────────────
+  function destroyAllCharts() {
+    Object.keys(window._chartInstances).forEach(id => {
+      try { window._chartInstances[id].destroy(); } catch (e) {}
+    });
+    window._chartInstances = {};
+  }
+
+  function renderChart(chartConfig, cardId) {
+    if (!chartConfig || !chartConfig.data || chartConfig.type === 'table') return '';
+
+    const chartId = 'chart_' + (cardId || (Date.now() + '_' + Math.random().toString(36).slice(2, 6)));
+    const typeLabel = chartConfig.type.charAt(0).toUpperCase() + chartConfig.type.slice(1);
+    if (cardId && window._cardStore[cardId]) {
+      window._cardStore[cardId].chartId = chartId;
+    }
+
+    const html = `<div style="margin:12px 0;background:var(--bg-primary);border:0.5px solid var(--border-light);border-radius:12px;padding:16px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+        <span style="display:inline-block;padding:3px 10px;border-radius:20px;font-size:11px;font-weight:600;background:rgba(99,102,241,0.1);color:#6366f1;border:1px solid rgba(99,102,241,0.3);">📊 ${typeLabel} Chart</span>
+        <button type="button" class="mini-action-btn" onclick="downloadChartPNG('${chartId}')">⬇ PNG</button>
+      </div>
+      <canvas id="${chartId}" style="max-height:380px;"></canvas>
+    </div>`;
+
+    setTimeout(() => {
+      const ctx = document.getElementById(chartId);
+      if (!ctx) return;
+      try {
+        window._chartInstances[chartId] = new Chart(ctx, {
+          type: chartConfig.type,
+          data: chartConfig.data,
+          options: chartConfig.options || {}
+        });
+      } catch (e) { console.error('Chart error:', e); }
+    }, 80);
+
+    return html;
+  }
+
+  function downloadChartPNG(chartId) {
+    const canvas = document.getElementById(chartId);
+    if (!canvas) return;
+    const link = document.createElement('a');
+    link.download = `${chartId}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+  }
+
+  function downloadCardCSV(cardId) {
+    const card = window._cardStore[cardId];
+    if (!card || !card.rows || !card.rows.length) return;
+    const cols = Object.keys(card.rows[0]);
+    const escCsv = v => {
+      const s = v == null ? '' : String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [
+      cols.map(escCsv).join(','),
+      ...card.rows.map(r => cols.map(c => escCsv(r[c])).join(','))
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `results_${cardId}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+
+  function toggleReportDrawer() {
+    document.getElementById('reportDrawer').classList.toggle('open');
+  }
+
+  function setReportLayout(mode) {
+    _reportLayout = mode;
+    document.getElementById('layoutDetailed').classList.toggle('active', mode === 'detailed');
+    document.getElementById('layoutCompact').classList.toggle('active', mode === 'compact');
+  }
+
+  function pinCardToReport(cardId, btn) {
+    const existingIdx = window._pinnedReport.findIndex(x => x.cardId === cardId);
+    if (existingIdx !== -1) {
+      window._pinnedReport.splice(existingIdx, 1);
+      btn.classList.remove('pinned');
+      btn.textContent = '📌 Pin';
+      renderReportDrawer();
+      return;
+    }
+
+    const card = window._cardStore[cardId];
+    if (!card) return;
+
+    let chartImg = null;
+    if (card.chartId) {
+      const canvas = document.getElementById(card.chartId);
+      if (canvas) {
+        try { chartImg = canvas.toDataURL('image/png'); } catch (e) {}
+      }
+    }
+
+    window._pinnedReport.push({
+      cardId,
+      question: card.question || 'Query',
+      sql: card.sql || '',
+      rows: card.rows || [],
+      chartImg,
+      timestamp: new Date().toLocaleString()
+    });
+
+    btn.classList.add('pinned');
+    btn.textContent = '✓ Pinned';
+    renderReportDrawer();
+  }
+
+  function removePinnedItem(cardId) {
+    window._pinnedReport = window._pinnedReport.filter(x => x.cardId !== cardId);
+    const btn = document.getElementById('pin_' + cardId);
+    if (btn) { btn.classList.remove('pinned'); btn.textContent = '📌 Pin'; }
+    renderReportDrawer();
+  }
+
+  function clearPinnedReport() {
+    window._pinnedReport.forEach(item => {
+      const btn = document.getElementById('pin_' + item.cardId);
+      if (btn) { btn.classList.remove('pinned'); btn.textContent = '📌 Pin'; }
+    });
+    window._pinnedReport = [];
+    renderReportDrawer();
+  }
+
+  function renderReportDrawer() {
+    const countEl = document.getElementById('pinCount');
+    const listEl = document.getElementById('reportItemsList');
+    const exportBtn = document.getElementById('exportReportBtn');
+    if (!countEl || !listEl || !exportBtn) return;
+
+    const items = window._pinnedReport;
+    countEl.textContent = items.length;
+    exportBtn.disabled = items.length === 0;
+
+    if (!items.length) {
+      listEl.innerHTML = `<div style="font-size:12px;color:var(--text-hint);text-align:center;padding:24px 8px;">
+        No pinned items yet.<br/>Click <b>📌 Pin</b> on any query result to add it here.
+      </div>`;
+      return;
+    }
+
+    listEl.innerHTML = items.map((item, idx) => `
+      <div class="pinned-item">
+        <div class="pinned-item-top">
+          <span>${idx + 1}. ${esc(item.question)}</span>
+          <button type="button" class="mini-action-btn" onclick="removePinnedItem('${item.cardId}')">✕</button>
+        </div>
+        <div class="pinned-item-meta">
+          ${item.chartImg ? '📊 Chart' : '📄 No chart'} · ${item.rows.length} row(s)
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function exportPinnedReport() {
+    const items = window._pinnedReport;
+    if (!items.length) return;
+
+    const isCompact = _reportLayout === 'compact';
+    const dbName = (connConfig && connConfig.database) ? connConfig.database : 'Database';
+
+    const sectionsHtml = items.map((item, idx) => {
+      let tableHtml = '';
+      if (item.rows && item.rows.length) {
+        const cols = Object.keys(item.rows[0]);
+        const sample = item.rows.slice(0, isCompact ? 6 : 25);
+        tableHtml = `<table>
+          <thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead>
+          <tbody>${sample.map(r => `<tr>${cols.map(c => `<td>${r[c] != null ? esc(String(r[c])) : ''}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table>`;
+        if (item.rows.length > sample.length) {
+          tableHtml += `<div class="note">Showing first ${sample.length} of ${item.rows.length} rows.</div>`;
+        }
+      }
+
+      return `<section class="report-card">
+        <h3>${idx + 1}. ${esc(item.question)}</h3>
+        ${item.chartImg ? `<img class="chart-img" src="${item.chartImg}" alt="Chart" />` : ''}
+        ${(!isCompact && item.sql) ? `<pre class="sql">${esc(item.sql)}</pre>` : ''}
+        ${tableHtml}
+      </section>`;
+    }).join('');
+
+    const win = window.open('', '_blank');
+    win.document.write(`<!DOCTYPE html>
+    <html><head><title>SQL Assistant Report — ${esc(dbName)}</title>
+    <style>
+      body { font-family: system-ui, -apple-system, sans-serif; color: #1a1a18; margin: 24px; }
+      .cover { border-bottom: 2px solid #534AB7; padding-bottom: 14px; margin-bottom: 20px; }
+      .cover h1 { margin: 0 0 6px; color: #534AB7; font-size: 22px; }
+      .cover p { margin: 0; color: #6b6b67; font-size: 13px; }
+      .grid { display: ${isCompact ? 'grid' : 'block'}; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .report-card {
+        border: 1px solid #ddd; border-radius: 8px; padding: 14px; margin-bottom: 16px;
+        break-inside: avoid; page-break-inside: avoid;
+        ${!isCompact ? 'page-break-after: always;' : ''}
+      }
+      .report-card:last-child { page-break-after: auto; }
+      h3 { margin: 0 0 10px; font-size: 14px; }
+      .chart-img { width: 100%; max-height: ${isCompact ? '220px' : '360px'}; object-fit: contain; margin-bottom: 10px; }
+      pre.sql { background: #f5f5f4; padding: 8px 10px; border-radius: 6px; font-size: 11px; white-space: pre-wrap; margin: 0 0 10px; }
+      table { width: 100%; border-collapse: collapse; font-size: 11px; }
+      th, td { border: 1px solid #e5e5e4; padding: 4px 7px; text-align: left; }
+      th { background: #f5f5f4; }
+      .note { font-size: 10px; color: #777; margin-top: 4px; }
+      @media print { body { margin: 12mm; } }
+    </style></head>
+    <body>
+      <div class="cover">
+        <h1>SQL Assistant — Analytics Report</h1>
+        <p>Database: <b>${esc(dbName)}</b> · Generated: ${new Date().toLocaleString()} · ${items.length} pinned item(s) · Layout: ${isCompact ? 'Compact Dashboard (2/page)' : 'Detailed (1/page)'}</p>
+      </div>
+      <div class="grid">${sectionsHtml}</div>
+      <script>window.onload = () => { window.print(); };<\/script>
+    </body></html>`);
+    win.document.close();
+  }
+
+  document.getElementById('dbType').addEventListener('change', function () {
+    const isFile = this.value === 'excel' || this.value === 'csv';
+    document.getElementById('serverFields').style.display = isFile ? 'none' : 'block';
+    document.getElementById('fileFields').style.display   = isFile ? 'block' : 'none';
+    document.getElementById('dbPort').placeholder = this.value === 'mysql' ? '3306' : '1433';
+    updateDbIcon(this.value, isConnected());
+  });
+
+  function isConnected() {
+    return !!(connConfig.host || connConfig.file_path);
+  }
+
+  function resetConnection() {
+    connConfig = {};
+    window._activeSchema = null;
+    hideSuggestionBar();
+    closeAutocomplete();
+    destroyAllCharts();
+    clearPinnedReport();
+    try { localStorage.removeItem('sqlasst_conn'); } catch (e) {}
+
+    document.getElementById('dbType').value = 'mysql';
+    document.getElementById('dbHost').value = '';
+    document.getElementById('dbPort').value = '';
+    document.getElementById('dbUser').value = '';
+    document.getElementById('dbPass').value = '';
+    document.getElementById('dbName').value = '';
+    document.getElementById('dbFilePath').value = '';
+
+    document.getElementById('dbType').dispatchEvent(new Event('change'));
+    setConnectedUI(false);
+    setBotAnimation('idle', 'Diag Agent · Ready', 'Default mode active. Watching queries and database responses for issues.');
+  }
+
+  function toggleSidebar() {
+    const sidebar = document.querySelector('.sidebar');
+    const btn = document.getElementById('sidebarToggleBtn');
+    sidebar.classList.toggle('hidden');
+    btn.classList.toggle('collapsed');
+    try {
+      localStorage.setItem('sqlasst_sidebar_hidden', sidebar.classList.contains('hidden'));
+    } catch (e) {}
+  }
+
+  function loadSaved() {
+    try {
+      const s = localStorage.getItem('sqlasst_conn');
+      if (s) {
+        const c = JSON.parse(s);
+        if (c.db_type)  document.getElementById('dbType').value = c.db_type;
+        if (c.file_path) document.getElementById('dbFilePath').value = c.file_path;
+        document.getElementById('dbType').dispatchEvent(new Event('change'));
+        if (c.host)     document.getElementById('dbHost').value = c.host;
+        if (c.port)     document.getElementById('dbPort').value = c.port;
+        if (c.username) document.getElementById('dbUser').value = c.username;
+        if (c.database) document.getElementById('dbName').value = c.database;
+        connConfig = c;
+        setConnectedUI(true);
+      }
+    } catch (e) {}
+    try {
+      const h = localStorage.getItem('sqlasst_history');
+      if (h) { queryHistory = JSON.parse(h); renderHistory(); }
+    } catch (e) {}
+    try {
+      const hidden = localStorage.getItem('sqlasst_sidebar_hidden') === 'true';
+      if (hidden) {
+        document.querySelector('.sidebar').classList.add('hidden');
+        document.getElementById('sidebarToggleBtn').classList.add('collapsed');
+      }
+    } catch (e) {}
+  }
+
+  async function saveConn() {
+    const dbType = document.getElementById('dbType').value;
+    const isFile = dbType === 'excel' || dbType === 'csv';
+
+    let c;
+    if (isFile) {
+      const filePath = document.getElementById('dbFilePath').value.trim();
+      if (!filePath) {
+        document.getElementById('connStatus').innerHTML =
+          '<span style="color:var(--danger-text)">File path is required.</span>';
+        return;
+      }
+      c = { db_type: dbType, file_path: filePath, database: filePath };
+    } else {
+      c = {
+        db_type:  dbType,
+        host:     document.getElementById('dbHost').value.trim(),
+        port:     parseInt(document.getElementById('dbPort').value) || (dbType === 'mysql' ? 3306 : 1433),
+        username: document.getElementById('dbUser').value.trim(),
+        password: document.getElementById('dbPass').value,
+        database: document.getElementById('dbName').value.trim()
+      };
+      if (!c.host || !c.username || !c.database) {
+        document.getElementById('connStatus').innerHTML =
+          '<span style="color:var(--danger-text)">Host, username and database are required.</span>';
+        return;
+      }
+    }
+
+    document.getElementById('connStatus').innerHTML =
+      '<span style="color:var(--text-secondary)">⏳ Testing connection…</span>';
+    document.getElementById('connBtn').disabled = true;
+
+    try {
+      const res = await fetch(BACKEND_URL + '/test-connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(c)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('connStatus').innerHTML =
+          '<span style="color:var(--danger-text)">✗ ' + (data.detail || 'Connection failed') + '</span>';
+        return;
+      }
+      connConfig = c;
+      try { localStorage.setItem('sqlasst_conn', JSON.stringify(c)); } catch (e) {}
+      setConnectedUI(true);
+    } catch (err) {
+      document.getElementById('connStatus').innerHTML =
+        '<span style="color:var(--danger-text)">✗ Cannot reach backend.<br>' +
+        'Start it with: <b>uvicorn main:app --reload --port 8000</b></span>';
+    } finally {
+      document.getElementById('connBtn').disabled = false;
+    }
+  }
+
+  function setConnectedUI(on) {
+    document.getElementById('statusDot').className = 'status-dot' + (on ? ' on' : '');
+    const activeType = on
+      ? (connConfig.db_type || document.getElementById('dbType').value)
+      : document.getElementById('dbType').value;
+    updateDbIcon(activeType, on);
+    document.getElementById('statusLabel').textContent = on
+      ? (connConfig.database ? connConfig.database + ' · ' + (connConfig.host || 'Local File') : 'Connected')
+      : 'Not connected';
+    document.getElementById('connBtn').textContent = on ? 'Reconnect' : 'Connect';
+    document.getElementById('connBtn').className = on ? 'conn-btn saved' : 'conn-btn';
+    document.getElementById('connStatus').innerHTML = on
+      ? '<span style="color:var(--success)">✓ Connected to database</span>' : '';
+
+    if (on) {
+      fetchSchemaSuggestions();
+    } else {
+      window._activeSchema = null;
+      hideSuggestionBar();
+    }
+  }
+
+  function pushHistory(q) {
+    queryHistory = [q, ...queryHistory.filter(x => x !== q)].slice(0, 12);
+    try { localStorage.setItem('sqlasst_history', JSON.stringify(queryHistory)); } catch (e) {}
+    renderHistory();
+  }
+
+  function renderHistory() {
+    document.getElementById('historyList').innerHTML = queryHistory.map((q, i) =>
+      '<div class="history-item" onclick="setQuery(' + i + ')" title="' + esc(q) + '">' + esc(q) + '</div>'
+    ).join('');
+  }
+
+  function setQuery(i) {
+    const ta = document.getElementById('queryInput');
+    ta.value = queryHistory[i]; autoResize(ta); ta.focus();
+  }
+
+  function fillQuery(el) {
+    const ta = document.getElementById('queryInput');
+    ta.value = el.textContent; autoResize(ta); ta.focus();
+  }
+
+  function esc(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function autoResize(el) {
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+  }
+
+  function handleKey(e) {
+    const popup = document.getElementById('acPopup');
+    if (popup && popup.classList.contains('open') && _acMatches.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        _acIndex = (_acIndex + 1) % _acMatches.length;
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        _acIndex = (_acIndex - 1 + _acMatches.length) % _acMatches.length;
+      } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        applyAutocomplete(_acIndex >= 0 ? _acIndex : 0);
+        return;
+      } else if (e.key === 'Escape') {
+        closeAutocomplete();
+        return;
+      }
+      Array.from(popup.children).forEach((el, i) => {
+        el.classList.toggle('selected', i === _acIndex);
+      });
+      return;
+    }
+
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submitQuery();
+    }
+  }
+
+  function highlightSQL(sql) {
+    const kws = ['SELECT','FROM','WHERE','JOIN','LEFT','RIGHT','INNER','OUTER','FULL','CROSS',
+      'ON','GROUP BY','ORDER BY','HAVING','LIMIT','OFFSET','TOP','AS','AND','OR','NOT',
+      'IN','IS','NULL','LIKE','BETWEEN','EXISTS','COUNT','SUM','AVG','MAX','MIN',
+      'DISTINCT','UNION','ALL','CASE','WHEN','THEN','ELSE','END','BY','ASC','DESC','WITH'];
+    let out = esc(sql);
+    kws.sort((a,b) => b.length - a.length).forEach(k => {
+      out = out.replace(new RegExp('\\b' + k.replace(/ /g,'\\s+') + '\\b', 'gi'),
+        m => '<span class="kw">' + m + '</span>');
+    });
+    return out;
+  }
+
+  function makeSQL(sql) {
+    const b64 = btoa(unescape(encodeURIComponent(sql)));
+    const sqlId = 'sql_' + Date.now();
+    window._lastSQL = sql;
+    return '<div class="sql-block">' +
+      '<div class="sql-block-header">' +
+        '<span class="sql-block-label">Generated SQL</span>' +
+        '<div style="display:flex;gap:6px">' +
+          '<button class="copy-btn" onclick="copySQL(this,\'' + b64 + '\')">Copy</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="sql-code" id="' + sqlId + '">' + highlightSQL(sql) + '</div>' +
+      '<div class="run-result" id="res_' + sqlId + '"></div>' +
+    '</div>';
+  }
+
+  async function runSQL(b64, btn) {
+    if (!isConnected()) {
+      alert('Please connect to your database first.');
+      return;
+    }
+
+    const sql      = decodeURIComponent(escape(atob(b64)));
+    const sqlUpper = sql.trim().toUpperCase();
+
+    const isWrite = sqlUpper.startsWith('INSERT') ||
+                    sqlUpper.startsWith('UPDATE') ||
+                    sqlUpper.startsWith('DELETE');
+
+    if (isWrite) {
+      const password = prompt(
+        '⚠ This query will MODIFY your database.\n\n' +
+        'Enter your database password to confirm:'
+      );
+      if (password === null) return;
+      if (password !== connConfig.password) {
+        alert('❌ Wrong password. Query blocked.');
+        return;
+      }
+      if (sqlUpper.startsWith('DELETE')) {
+        const confirm2 = confirm('⚠ WARNING: This will permanently DELETE data.\n\nAre you absolutely sure?');
+        if (!confirm2) return;
+      }
+    }
+
+    const sqlBlock  = btn.closest('.sql-block');
+    const resultDiv = sqlBlock.querySelector('.run-result');
+
+    btn.textContent = '⏳ Running...';
+    btn.disabled    = true;
+    resultDiv.innerHTML = '<div class="loading-row"><div class="spinner"></div>Executing query on database…</div>';
+
+    try {
+      const res = await fetch(BACKEND_URL + '/execute-sql?sql=' + encodeURIComponent(sql), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(connConfig)
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        resultDiv.innerHTML = makeError(data.detail || 'Query execution failed.');
+        return;
+      }
+
+      if (isWrite) {
+        const affected = data.row_count || 0;
+        resultDiv.innerHTML =
+          '<div class="msg" style="color:var(--success);border-color:var(--success)">' +
+          '✓ Query executed successfully. Rows affected: ' + affected + '</div>';
+      } else {
+        resultDiv.innerHTML = makeTable(data.results || []);
+      }
+    } catch (err) {
+      resultDiv.innerHTML = makeError('Cannot reach backend. Is uvicorn running?');
+    } finally {
+      btn.textContent = '▶ Run Query';
+      btn.disabled    = false;
+    }
+  }
+
+  function copySQL(btn, b64) {
+    try { navigator.clipboard.writeText(decodeURIComponent(escape(atob(b64)))); } catch(e) {}
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = 'Copy', 1500);
+  }
+
+  function makeTable(rows) {
+    if (!rows || !rows.length)
+      return '<div class="msg" style="font-size:13px;color:var(--text-secondary)">Query ran — no rows returned.</div>';
+    const cols = Object.keys(rows[0]);
+    const thead = '<tr>' + cols.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr>';
+    const tbody = rows.map(r =>
+      '<tr>' + cols.map(c => '<td>' + (r[c] != null ? esc(String(r[c])) : '<span class="null-val">null</span>') + '</td>').join('') + '</tr>'
+    ).join('');
+    return '<div class="result-wrap"><div class="result-header">' +
+      '<span class="result-label">Results</span>' +
+      '<span class="result-count">' + rows.length + ' row' + (rows.length !== 1 ? 's' : '') + '</span>' +
+      '</div><table class="rtable"><thead>' + thead + '</thead><tbody>' + tbody + '</tbody></table></div>';
+  }
+
+  function makeThinking(steps, retries) {
+    if (!steps || !steps.length) return '';
+    const retryBadge = retries > 0
+      ? '<span class="retry-badge">&#8635; ' + retries + ' retr' + (retries === 1 ? 'y' : 'ies') + '</span>'
+      : '';
+    const uid = 'th' + Date.now() + Math.random().toString(36).slice(2, 6);
+    const stepsHtml = steps.map(s => '<div class="thinking-step">' + esc(s) + '</div>').join('');
+    return '<div class="thinking-box">' +
+      '<div class="thinking-header" onclick="toggleThinking(\'' + uid + '\')">' +
+        '<span class="thinking-label">&#129504; Agent Thinking (' + steps.length + ' steps)' + retryBadge + '</span>' +
+        '<button class="thinking-toggle" id="btn_' + uid + '">Show ▾</button>' +
+      '</div>' +
+      '<div class="thinking-steps" id="' + uid + '">' + stepsHtml + '</div>' +
+    '</div>';
+  }
+
+  function toggleThinking(uid) {
+    const el = document.getElementById(uid);
+    const btn = document.getElementById('btn_' + uid);
+    el.classList.toggle('open');
+    btn.textContent = el.classList.contains('open') ? 'Hide ▴' : 'Show ▾';
+  }
+
+  function makeClarification(questions, originalQ) {
+    if (!questions || !questions.length) return '';
+    return '<div class="msg" style="border-left: 3px solid var(--accent); max-width: 580px;">' +
+      '<strong>🤔 Clarification needed:</strong>' +
+      '<ul style="margin: 6px 0 0 18px;">' +
+      questions.map(q => '<li style="margin-bottom:4px;">' + esc(q) + '</li>').join('') +
+      '</ul></div>';
+  }
+
+  function makeError(msg) {
+    return '<div class="error-box">⚠ ' + esc(msg) + '</div>';
+  }
+
+  function appendBubble(role, html) {
+    const empty = document.getElementById('emptyState');
+    if (empty) empty.remove();
+    const msgs = document.getElementById('messages');
+    const row = document.createElement('div');
+    row.className = 'bubble-row ' + (role === 'user' ? 'user' : 'ai');
+    const uid = 'b' + Date.now() + Math.random().toString(36).slice(2);
+    row.innerHTML = '<div class="avatar ' + role + '">' + (role === 'user' ? 'You' : 'AI') + '</div>' +
+      '<div class="bubble" id="' + uid + '">' + html + '</div>';
+    msgs.appendChild(row);
+    msgs.scrollTop = msgs.scrollHeight;
+    return document.getElementById(uid);
+  }
+
+  async function submitQuery() {
+    if (isLoading) return;
+    if (!isConnected()) {
+      alert('Please connect to your database first.');
+      return;
+    }
+
+    const input = document.getElementById('queryInput');
+    const q = input.value.trim();
+    if (!q) return;
+
+    input.value = ''; autoResize(input);
+    clearSuggestionSelection(false);
+    rotateSuggestionIdeas();
+    closeAutocomplete();
+    input.disabled = true;
+    document.getElementById('sendBtn').disabled = true;
+    isLoading = true;
+    setBotAnimation('thinking', 'Diag Agent · Checking', 'Inspecting query generation and execution...');
+
+    pushHistory(q);
+    appendBubble('user', '<div class="msg user-msg">' + esc(q) + '</div>');
+    const aiBubble = appendBubble('ai',
+      '<div class="loading-row"><div class="spinner"></div>Generating SQL and querying your database…</div>');
+
+    try {
+      const selectedModel = document.getElementById('modelSelect')?.value || 'openrouter';
+      const res = await fetch(BACKEND_URL + '/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          connection: connConfig,
+          question:   q,
+          model:      selectedModel,
+          use_agent:  false
+        })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        aiBubble.innerHTML = makeError(data.detail || 'Query failed.');
+        setBotAnimation('error', 'Diag Agent · Error', data.detail || 'Backend returned an error on this query.');
+        return;
+      }
+
+      const cardId = 'card_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      window._cardStore[cardId] = {
+        question: q,
+        sql: data.sql || '',
+        rows: data.results || [],
+        chartId: null
+      };
+
+      let html = '';
+      const modelLabels = {
+        auto:           '⚡ Auto (K-SQL → AI fallback)',
+        openrouter:     '🌐 OpenRouter',
+        rule_engine:    '📚 NIESSCR-v1.0',
+        keyword_engine: '🔑 K-SQL Engine',
+        viz_engine:     '📊 Visualization Engine',
+        nlp_engine:     '🧠 NLP Engine (spaCy + Keyword)',
+        agent:          '🧠 Agentic AI'
+      };
+      const badgeLabel = modelLabels[selectedModel] || selectedModel;
+      html += `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+        <span class="agent-badge" style="margin-bottom:0;">${esc(badgeLabel)}</span>
+        <div class="card-actions">
+          ${(data.results && data.results.length) ? `<button type="button" class="mini-action-btn" onclick="downloadCardCSV('${cardId}')">⬇ CSV</button>` : ''}
+          <button type="button" class="mini-action-btn" id="pin_${cardId}" onclick="pinCardToReport('${cardId}', this)">📌 Pin</button>
+        </div>
+      </div>`;
+
+      if (data.thinking && data.thinking.length)
+        html += makeThinking(data.thinking, data.retries || 0);
+
+      if (selectedModel === 'openrouter' && data.explanation)
+        html += '<div class="msg">' + esc(data.explanation) + '</div>';
+
+      const hasClarification = !!(data.needs_clarification && data.clarification_questions && data.clarification_questions.length);
+
+      if (hasClarification) {
+        html += makeClarification(data.clarification_questions, q);
+        setBotAnimation('error', 'Diag Agent · Issue Found', data.clarification_questions[0]);
+      } else {
+        if (data.sql) html += makeSQL(data.sql);
+        if (data.results && data.results.length > 0) html += makeTable(data.results);
+        if (data.chart_type && data.chart_type !== 'table' && data.chart_config && data.chart_config.data) {
+          html += renderChart(data.chart_config, cardId);
+        }
+        setBotAnimation('default', 'Diag Agent · OK', 'Response looks clean. Ready for your next query.');
+      }
+
+      aiBubble.innerHTML = html || makeError('Empty response from server.');
+      if (!html) {
+        setBotAnimation('error', 'Diag Agent · Error', 'Empty response received from server.');
+      }
+
+    } catch (err) {
+      aiBubble.innerHTML = makeError(
+        'Cannot reach backend at ' + BACKEND_URL + '. ' +
+        'Is uvicorn running? Run: uvicorn main:app --reload --port 8000'
+      );
+      setBotAnimation('error', 'Diag Agent · Offline', 'Could not reach backend at ' + BACKEND_URL + '.');
+    } finally {
+      input.disabled = false;
+      document.getElementById('sendBtn').disabled = false;
+      isLoading = false;
+      input.focus();
+      document.getElementById('messages').scrollTop = 999999;
+    }
+  }
+
+  async function showSchemaDiagram() {
+    if (!isConnected()) {
+      alert('Please connect to your database first.');
+      return;
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'modal-overlay';
+    overlay.id = 'schemaModal';
+    overlay.innerHTML = `
+      <div class="modal-box">
+        <div class="modal-header">
+          <span class="modal-title">&#128202; Schema Diagram — ${esc(connConfig.database)} (${esc(connConfig.host || 'Local File')})</span>
+          <button class="modal-close" onclick="document.getElementById('schemaModal').remove()">&#x2715;</button>
+        </div>
+        <div class="modal-body" id="schemaModalBody">
+          <div class="modal-loading"><div class="spinner"></div>Reading schema from database…</div>
+        </div>
+      </div>`;
+    document.body.appendChild(overlay);
+
+    overlay.addEventListener('click', function(e) {
+      if (e.target === overlay) overlay.remove();
+    });
+
+    try {
+      const res = await fetch(BACKEND_URL + '/schema', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(connConfig)
+      });
+
+      const data = await res.json();
+
+      if (!res.ok || data.error) {
+        document.getElementById('schemaModalBody').innerHTML =
+          '<div class="schema-error">&#9888; ' + esc(data.error || data.detail || 'Could not load schema.') + '</div>';
+        return;
+      }
+
+      const tables = data.tables || {};
+      delete tables.sysdiagrams;
+      const tableNames = Object.keys(tables);
+
+      if (!tableNames.length) {
+        document.getElementById('schemaModalBody').innerHTML =
+          '<div class="schema-error">No tables found in database <b>' + esc(connConfig.database) + '</b>.<br>Create some tables first in SSMS.</div>';
+        return;
+      }
+
+      let totalCols = 0;
+      let totalFKs = 0;
+      tableNames.forEach(t => {
+        totalCols += (tables[t].columns || []).length;
+        totalFKs  += (tables[t].foreign_keys || []).length;
+      });
+
+      let html = '';
+      html += '<div class="schema-summary">';
+      html += '<div class="schema-stat"><strong>' + tableNames.length + '</strong>Tables</div>';
+      html += '<div class="schema-stat"><strong>' + totalCols + '</strong>Columns</div>';
+      html += '<div class="schema-stat"><strong>' + totalFKs + '</strong>Relationships</div>';
+      html += '<div class="schema-stat"><strong>' + esc(connConfig.db_type.toUpperCase()) + '</strong>Type</div>';
+      html += '</div>';
+
+      html += '<div class="schema-grid">';
+
+      tableNames.forEach(tableName => {
+        const table = tables[tableName];
+        const columns = table.columns || [];
+        const pks = table.primary_key || [];
+        const fks = table.foreign_keys || [];
+
+        html += '<div class="schema-card">';
+        html += '<div class="schema-card-header">';
+        html += '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="1"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="9" x2="9" y2="21"/></svg>';
+        html += esc(tableName);
+        html += '</div>';
+
+        html += '<div class="schema-card-body">';
+        columns.forEach(col => {
+          const isPK = pks.includes(col.name);
+          const isFKcol = fks.some(f => f.column === col.name);
+          html += '<div class="schema-col-row">';
+          html += '<span class="schema-col-name">' + esc(col.name) + '</span>';
+          html += '<span style="display:flex;align-items:center;gap:4px">';
+          html += '<span class="schema-col-type">' + esc(col.type) + '</span>';
+          if (isPK)    html += '<span class="badge-pk">PK</span>';
+          if (isFKcol) html += '<span class="badge-fk">FK</span>';
+          html += '</span>';
+          html += '</div>';
+        });
+        html += '</div>';
+
+        if (fks.length) {
+          html += '<div class="schema-fk-section">';
+          html += '<div class="schema-fk-title">Relationships</div>';
+          fks.forEach(fk => {
+            html += '<div class="schema-fk-item">';
+            html += esc(fk.column) + ' <span class="schema-fk-arrow">&#8594;</span> ' + esc(fk.references_table) + '.' + esc(fk.references_column);
+            html += '</div>';
+          });
+          html += '</div>';
+        }
+
+        html += '</div>';
+      });
+
+      html += '</div>';
+      document.getElementById('schemaModalBody').innerHTML = html;
+
+    } catch (err) {
+      document.getElementById('schemaModalBody').innerHTML =
+        '<div class="schema-error">&#9888; Cannot reach backend. Make sure uvicorn is running.</div>';
+    }
+  }
+
+  loadSaved();
+</script>
+</body>
+</html>
