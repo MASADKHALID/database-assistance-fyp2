@@ -39,8 +39,8 @@ AGGREGATION_MAP = {
     "average": "AVG", "avg": "AVG", "mean": "AVG",
     "total": "SUM", "sum": "SUM",
     "count": "COUNT", "how many": "COUNT", "number of": "COUNT",
-    "maximum": "MAX", "highest": "MAX", "most": "MAX", "greatest": "MAX", "largest": "MAX",
-    "minimum": "MIN", "lowest": "MIN", "least": "MIN", "smallest": "MIN", "fewest": "MIN",
+    "maximum": "MAX", "max": "MAX", "highest": "MAX", "most": "MAX", "greatest": "MAX", "largest": "MAX",
+    "minimum": "MIN", "min": "MIN", "lowest": "MIN", "least": "MIN", "smallest": "MIN", "fewest": "MIN",
 }
 
 # words that exist in BOTH AGGREGATION_MAP and SORT_MAP — genuinely ambiguous
@@ -516,7 +516,7 @@ def detect_where(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -
             if col_match:
                 slots["where"].append(f"{col_match} IS NULL")
                 claimed_spans.append(m.span())
-                logger.info("[STEP 8 | WHERE NULL] %s IS NULL", col_match)
+                logger.info("[STEP 9 | WHERE NULL] %s IS NULL", col_match)
 
     # BETWEEN
     for m in BETWEEN_PATTERN.finditer(q):
@@ -537,7 +537,7 @@ def detect_where(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -
             # on the word "between" via the generic "is" pattern
             claim_start = max(0, m.start() - len(prefix_words[-1] if prefix_words else "") - 10)
             claimed_spans.append((claim_start, m.end()))
-            logger.info("[STEP 8 | WHERE BETWEEN] %s BETWEEN %s AND %s", col_match, low, high)
+            logger.info("[STEP 9 | WHERE BETWEEN] %s BETWEEN %s AND %s", col_match, low, high)
 
     # single-value comparisons via OPERATOR_MAP, longest phrase first so
     # "greater than" is matched before the generic bare "is"/"equals"
@@ -562,7 +562,7 @@ def detect_where(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -
                     sql_val = _sql_literal(raw_val)
                 slots["where"].append(f"{col_match} {op} {sql_val}")
                 claimed_spans.append(m.span())
-                logger.info("[STEP 8 | WHERE] %s %s %s", col_match, op, raw_val)
+                logger.info("[STEP 9 | WHERE] %s %s %s", col_match, op, raw_val)
 
 
 def _sql_literal(value: str) -> str:
@@ -652,7 +652,7 @@ def detect_date_range(question: str, schema: Dict[str, Any], slots: Dict[str, An
                 clause = f"MONTH({date_col}) = {mon}"
                 if clause not in slots["where"]:
                     slots["where"].append(clause)
-                    logger.info("[STEP 8B | DATE MONTH] %s", clause)
+                    logger.info("[STEP 10 | DATE MONTH] %s", clause)
                 return
 
             # 3) Year only, any year (e.g., "in 2024", "in 2025")
@@ -665,7 +665,7 @@ def detect_date_range(question: str, schema: Dict[str, Any], slots: Dict[str, An
         clause = f"{date_col} BETWEEN '{start_d.isoformat()}' AND '{end_d.isoformat()}'"
         if clause not in slots["where"]:
             slots["where"].append(clause)
-            logger.info("[STEP 8B | DATE RANGE] %s", clause)
+            logger.info("[STEP 10 | DATE RANGE] %s", clause)
 
 def detect_having(question: str, slots: Dict[str, Any]) -> None:
     """
@@ -697,7 +697,7 @@ def detect_having(question: str, slots: Dict[str, Any]) -> None:
             clause = f"{agg_expr} {op} {val}"
             if clause not in slots["having"]:
                 slots["having"].append(clause)
-                logger.info("[STEP 8B | HAVING] %s", clause)
+                logger.info("[STEP 12 | HAVING] %s", clause)
             return
 
 
@@ -732,9 +732,100 @@ def detect_scalar_subquery(question: str, schema: Dict[str, Any], slots: Dict[st
                 slots["where"] = [w for w in slots["where"] if not w.lower().startswith(f"{col_match.lower()} {op.lower()} '")]
                 if sub_clause not in slots["where"]:
                     slots["where"].append(sub_clause)
-                    logger.info("[STEP 8B | SUBQUERY] %s", sub_clause)
+                    logger.info("[STEP 11 | SUBQUERY] %s", sub_clause)
                 return
+def detect_multi_aggregates(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -> None:
+    """
+    Standalone multi-aggregate block (zero changes to existing single-aggregate code).
+    Supports BOTH:
+      - Option 1: "show count, total stock, average price from products"
+      - Option 2: "show min and max price from products grouped by category"
+    """
+    if not slots["table"]:
+        return
 
+    # Only scan the SELECT portion (before from / where / grouped by / having)
+    q_lower = question.lower()
+    cut_positions = [q_lower.find(kw) for kw in (" from ", " where ", " grouped by ", " group by ", " having ") if q_lower.find(kw) > 0]
+    pre_text = question[:min(cut_positions)] if cut_positions else question
+    pre_lower = pre_text.lower()
+
+    # Collect all aggregate keyword matches in left-to-right order (longest first, no overlap)
+    matches: List[Tuple[int, int, str]] = []
+    used_spans: List[Tuple[int, int]] = []
+    for kw, sql_func in sorted(AGGREGATION_MAP.items(), key=lambda x: -len(x[0])):
+        for m in re.finditer(rf"\b{re.escape(kw)}\b", pre_lower):
+            if any(m.start() < e and m.end() > s for s, e in used_spans):
+                continue
+            used_spans.append(m.span())
+            matches.append((m.start(), m.end(), sql_func))
+
+    # Only activate when 2+ aggregates are present
+    if len(matches) < 2:
+        return
+
+    matches.sort(key=lambda x: x[0])
+
+    # Gather columns from primary + joined tables
+    col_names = _column_names(schema, slots["table"])
+    for j in slots.get("join", []):
+        for c in _column_names(schema, j["table"]):
+            if c not in col_names:
+                col_names.append(c)
+
+    # First pass: pair each aggregate with a column between itself and the next aggregate
+    pairs: List[Tuple[str, Optional[str]]] = []
+    for idx, (_start, end, sql_func) in enumerate(matches):
+        next_start = matches[idx + 1][0] if idx + 1 < len(matches) else len(pre_text)
+        slice_words = re.findall(r"\w+", pre_text[end:next_start])
+        matched_col = None
+        for w in slice_words:
+            if w.lower() in STOP_WORDS or w.lower() in AGGREGATION_MAP:
+                continue
+            if fuzzy_match(w, [slots["table"]], threshold=75):
+                continue
+            c = fuzzy_match(w, col_names, threshold=75)
+            if c:
+                matched_col = c
+                break
+        if sql_func == "COUNT" and not matched_col:
+            pairs.append(("COUNT", "*"))
+        else:
+            pairs.append((sql_func, matched_col))
+
+    # Second pass (Option 2): if a non-COUNT aggregate has no column, borrow the next matched column
+    resolved: List[Tuple[str, str]] = []
+    for i, (func, col) in enumerate(pairs):
+        if col is None:
+            for j in range(i + 1, len(pairs)):
+                if pairs[j][1] and pairs[j][1] != "*":
+                    col = pairs[j][1]
+                    break
+        if col:
+            resolved.append((func, col))
+
+    if len(resolved) < 2:
+        return
+
+    # Clear implied GROUP BY if the user did NOT write an explicit group-by trigger
+    has_explicit_gb = any(re.search(rf"\b{re.escape(t)}\b", q_lower) for t in GROUP_BY_TRIGGERS)
+    if not has_explicit_gb:
+        slots["group_by_col"] = None
+
+    # Build final SELECT list cleanly
+    select_exprs: List[str] = []
+    if slots.get("group_by_col"):
+        select_exprs.append(slots["group_by_col"])
+    for func, col in resolved:
+        if func == "COUNT" and col == "*":
+            expr = "COUNT(*) AS total_count"
+        else:
+            expr = f"{func}({col}) AS {func.lower()}_{col}"
+        if expr not in select_exprs:
+            select_exprs.append(expr)
+
+    slots["select_cols"] = select_exprs
+    logger.info("[STEP 8 | MULTI AGG] %s", select_exprs)
 # ============================================================
 #  STEP 9 — ORDER BY (column + direction)
 #  Uses the aggregate/group-by column when present, rather than
@@ -762,7 +853,7 @@ def detect_order_by(question: str, schema: Dict[str, Any], slots: Dict[str, Any]
                     break
             slots["order_by_col"] = col_match
             slots["order_direction"] = direction
-            logger.info("[STEP 9 | ORDER BY] explicit -> %s %s", col_match, direction)
+            logger.info("[STEP 13 | ORDER BY] explicit -> %s %s", col_match, direction)
             return
 
     direction = None
@@ -780,7 +871,7 @@ def detect_order_by(question: str, schema: Dict[str, Any], slots: Dict[str, Any]
     if candidate and candidate != "*":
         slots["order_by_col"] = candidate
         slots["order_direction"] = direction
-        logger.info("[STEP 9 | ORDER BY] fallback %s %s", candidate, direction)
+        logger.info("[STEP 13 | ORDER BY] fallback %s %s", candidate, direction)
 
 
 # ============================================================
@@ -794,7 +885,7 @@ def detect_limit(question: str, slots: Dict[str, Any]) -> None:
     if m:
         value = next(g for g in m.groups() if g)
         slots["limit"] = int(value)
-        logger.info("[STEP 10 | LIMIT] explicit limit -> %s", slots["limit"])
+        logger.info("[STEP 14 | LIMIT] explicit limit -> %s", slots["limit"])
 
 
 # ============================================================
@@ -805,7 +896,7 @@ def detect_distinct(question: str, slots: Dict[str, Any]) -> None:
     q_lower = question.lower()
     if any(trigger in q_lower for trigger in DISTINCT_TRIGGERS):
         slots["distinct"] = True
-        logger.info("[STEP 11 | DISTINCT] detected")
+        logger.info("[STEP 15 | DISTINCT] detected")
 
 
 # ============================================================
@@ -829,7 +920,7 @@ def detect_write_values(question: str, schema: Dict[str, Any], slots: Dict[str, 
                 slots["update_values"][col_match] = m.group(2).strip()
             elif slots["intent"] == "INSERT":
                 slots["insert_values"][col_match] = m.group(2).strip()
-            logger.info("[STEP 12 | WRITE VALUES] %s = %s", col_match, m.group(2))
+            logger.info("[STEP 16 | WRITE VALUES] %s = %s", col_match, m.group(2))
 
     if slots["intent"] in ("UPDATE", "DELETE"):
         detect_where(question, schema, slots)
@@ -936,6 +1027,7 @@ def build_sql(slots: Dict[str, Any], db_type: str, schema: Dict[str, Any] = None
         sql += f" ORDER BY {ord_col} {slots['order_direction']}"
 
     if slots["limit"]:
+        logger.info("[STEP 14 | LIMIT] explicit limit -> %s", slots["limit"])
         if db_type.lower() == "mssql":
             if slots["distinct"]:
                 sql = sql.replace("SELECT DISTINCT ", f"SELECT DISTINCT TOP {slots['limit']} ", 1)
@@ -954,26 +1046,110 @@ def build_sql(slots: Dict[str, Any], db_type: str, schema: Dict[str, Any] = None
 def generate_sql_keywords(question: str, schema: Dict[str, Any], db_type: str) -> Tuple[str, str, float, Dict[str, Any]]:
     logger.info("[ENTER] generate_sql_keywords(): %s", question)
     slots = new_slots()
-
+# ============================================================
+#  STEP 1 — INTENT
+#  Must run first: everything downstream depends on knowing
+#  whether this is a SELECT/aggregate query or INSERT/UPDATE/DELETE.
+# ============================================================
     detect_intent(question, slots)
+# ============================================================
+#  STEP 2 — TABLE(S)
+#  Runs before any column matching, since column matching is
+#  scoped to whichever table(s) were actually mentioned.
+# ============================================================
     tables_seen = detect_tables(question, schema, slots)
+# ============================================================
+#  STEP 3 — JOIN
+#  Must run before finalize_select(): if a join exists, a bare
+#  "select everything" means BOTH tables, not just the first one.
+# ============================================================
     detect_join(tables_seen, schema, slots, question)
+# ============================================================
+#  STEP 4 — AGGREGATE TARGET COLUMN
+#  Finds the column immediately after the matched aggregate
+#  keyword for single-aggregate queries.
+# ============================================================    
     detect_aggregate_column(question, schema, slots)
+# ============================================================
+#  STEP 5 — GROUP BY
+#  Must run BEFORE finalize_select(). Searches columns across
+#  primary and joined tables for explicit triggers (by/per/each).
+# ============================================================
     detect_group_by(question, schema, slots)
+# ============================================================
+#  STEP 6 — EXPLICIT PLAIN COLUMNS ALONGSIDE AN AGGREGATE
+#  Collects plain columns named next to an aggregate before WHERE.
+#  If no explicit GROUP BY trigger was used, implies GROUP BY.
+# ============================================================
     detect_explicit_plain_columns(question, schema, slots)
-
+# ============================================================
+#  STEP 16 — WRITE QUERIES (INSERT / UPDATE / DELETE)
+#  Separate branch — does not touch SELECT logic. Extracts
+#  column = value pairs and reuses Step 9 for WHERE clauses.
+# ============================================================
     if slots["intent"] in ("INSERT", "UPDATE", "DELETE"):
         detect_write_values(question, schema, slots)
     else:
+# ============================================================
+#  STEP 7 — FINALIZE SELECT
+#  The single place SELECT is built for standard and
+#  single-aggregate queries. No string-replace patching.
+# ============================================================
         finalize_select(question, schema, slots)
+# ============================================================
+#  STEP 8 — MULTI-AGGREGATES (2+ aggregate functions)
+#  Runs right after finalize_select(). Does nothing if fewer
+#  than 2 aggregate keywords appear before FROM / WHERE.
+#  Supports both "min price max price" and "min and max price".
+# ============================================================
+        detect_multi_aggregates(question, schema, slots)
+# ============================================================
+#  STEP 9 — WHERE (NULL, BETWEEN, comparisons, LIKE)
+#  Scans primary and joined table columns. Uses claimed_spans
+#  so a generic operator like "is" never overlaps a more
+#  specific pattern like "is greater than" or "is between".
+# ============================================================
         detect_where(question, schema, slots)
+# ============================================================
+#  STEP 10 — DATE-RANGE FILTERS
+#  Finds a DATE/DATETIME column in the primary or joined table
+#  and converts phrases like "last month", "january 2024",
+#  "in january", or "in 2024" into WHERE clauses.
+# ============================================================
         detect_date_range(question, schema, slots)
+# ============================================================
+#  STEP 11 — SCALAR SUBQUERIES
+#  Converts patterns like "price above average" into:
+#    price > (SELECT AVG(price) FROM products)
+#  and removes any partial literal filter added by Step 9.
+# ============================================================
         detect_scalar_subquery(question, schema, slots)
+# ============================================================
+#  STEP 12 — HAVING (post-aggregation filters)
+#  Only runs when both an aggregate and GROUP BY exist.
+#  Handles phrases like "having total greater than 50".
+# ============================================================
         detect_having(question, slots)
+# ============================================================
+#  STEP 13 — ORDER BY (column + direction)
+#  Checks explicit "order by <col>" first; otherwise falls
+#  back to the aggregate/group-by column or first SELECT col.
+# ============================================================
         detect_order_by(question, schema, slots)
+# ============================================================
+#  STEP 14 — LIMIT (top N / first N / limited to N)
+# ============================================================
         detect_limit(question, slots)
+# ============================================================
+#  STEP 15 — DISTINCT
+# ============================================================
         detect_distinct(question, slots)
-
+# ============================================================
+#  STEP 17 — BUILD SQL
+#  Reads the finished slots dict only and emits SQL in strict
+#  clause order. Qualifies ambiguous columns on JOIN queries.
+#  No string-replace patching anywhere.
+# ============================================================
     sql = build_sql(slots, db_type, schema)
 
     confidence = 0.7

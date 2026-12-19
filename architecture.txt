@@ -1,0 +1,370 @@
+Here is the complete, clean **Step 1 to Step 17** reference showing the **exact comment block** and **every `logger` line** for each function in `keyword_sql_engine.py`:
+
+---
+
+### STEP 1 — `detect_intent()`
+
+```python
+# ============================================================
+#  STEP 1 — INTENT
+#  Must run first: everything downstream depends on knowing
+#  whether this is a SELECT/aggregate query or INSERT/UPDATE/DELETE.
+# ============================================================
+
+```
+
+**Loggers inside `detect_intent()`:**
+
+```python
+logger.info("[STEP 1 | INTENT] '%s' -> %s", verb, action)
+logger.info(
+    "[STEP 1 | INTENT] '%s' is ambiguous, no scalar-question pattern "
+    "found -> leaving intent as SELECT (ranking, not aggregate)", keyword
+)
+logger.info("[STEP 1 | INTENT] '%s' -> %s", keyword, sql_func)
+logger.info("[STEP 1 | INTENT] default -> SELECT")
+
+```
+
+---
+
+### STEP 2 — `detect_tables()`
+
+```python
+# ============================================================
+#  STEP 2 — TABLE(S)
+#  Runs before any column matching, since column matching is
+#  scoped to whichever table(s) were actually mentioned.
+# ============================================================
+
+```
+
+**Loggers inside `detect_tables()`:**
+
+```python
+logger.info("[STEP 2 | TABLE] '%s' -> %s", word, match)
+logger.warning("[STEP 2 | TABLE] no table matched — defaulting to '%s'", slots["table"])
+
+```
+
+---
+
+### STEP 3 — `detect_join()`
+
+```python
+# ============================================================
+#  STEP 3 — JOIN
+#  Must run before finalize_select(): if a join exists, a bare
+#  "select everything" means BOTH tables, not just the first one.
+# ============================================================
+
+```
+
+**Loggers inside `detect_join()`:**
+
+```python
+logger.info("[STEP 3 | JOIN] %s -> %s via FK", base, other)
+logger.info("[STEP 3 | JOIN] %s -> %s via reverse FK", other, base)
+logger.info("[STEP 3 | JOIN] no FK, common col -> %s.%s = %s.%s", base, join_col, other, join_col)
+logger.warning("[STEP 3 | JOIN] no FK and no common col: %s <-> %s", base, other)
+logger.info("[STEP 3 | JOIN TYPE] %s -> %s", j["table"], j["type"])
+
+```
+
+---
+
+### STEP 4 — `detect_aggregate_column()`
+
+```python
+# ============================================================
+#  STEP 4 — AGGREGATE TARGET COLUMN
+#  Finds the column immediately after the matched aggregate
+#  keyword for single-aggregate queries.
+# ============================================================
+
+```
+
+**Loggers inside `detect_aggregate_column()`:**
+
+```python
+logger.info("[STEP 4 | AGG COLUMN] '%s' -> %s(%s)", word, slots["intent"], match)
+logger.warning("[STEP 4 | AGG COLUMN] no column found for aggregate %s", slots["intent"])
+
+```
+
+---
+
+### STEP 5 — `detect_group_by()`
+
+```python
+# ============================================================
+#  STEP 5 — GROUP BY
+#  Must run BEFORE finalize_select(). Searches columns across
+#  primary and joined tables for explicit triggers (by/per/each).
+# ============================================================
+
+```
+
+**Loggers inside `detect_group_by()`:**
+
+```python
+logger.info("[STEP 5 | GROUP BY] '%s %s' -> GROUP BY %s", word, following, match)
+logger.info("[STEP 5 | GROUP BY] no explicit trigger word matched a column")
+
+```
+
+---
+
+### STEP 6 — `detect_explicit_plain_columns()`
+
+```python
+# ============================================================
+#  STEP 6 — EXPLICIT PLAIN COLUMNS ALONGSIDE AN AGGREGATE
+#  Collects plain columns named next to an aggregate before WHERE.
+#  If no explicit GROUP BY trigger was used, implies GROUP BY.
+# ============================================================
+
+```
+
+**Loggers inside `detect_explicit_plain_columns()`:**
+
+```python
+logger.info("[STEP 6 | PLAIN COL] '%s' named alongside aggregate -> %s", word, match)
+logger.info(
+    "[STEP 6 | IMPLIED GROUP BY] no trigger word, but '%s' was named "
+    "alongside the aggregate -> using it as GROUP BY",
+    slots["group_by_col"],
+)
+
+```
+
+---
+
+### STEP 7 — `finalize_select()`
+
+```python
+# ============================================================
+#  STEP 7 — FINALIZE SELECT
+#  The single place SELECT is built for standard and
+#  single-aggregate queries. No string-replace patching.
+# ============================================================
+
+```
+
+**Loggers inside `finalize_select()`:**
+
+```python
+logger.info("[STEP 7 | FINALIZE SELECT] aggregate case -> %s", cols)
+logger.info("[STEP 7 | FINALIZE SELECT] all-fields -> *")
+logger.info("[STEP 7 | FINALIZE SELECT] explicit columns -> %s", named_cols)
+logger.info("[STEP 7 | FINALIZE SELECT] default case -> %s", slots["select_cols"])
+
+```
+
+---
+
+### STEP 8 — `detect_multi_aggregates()`
+
+```python
+# ============================================================
+#  STEP 8 — MULTI-AGGREGATES (2+ aggregate functions)
+#  Runs right after finalize_select(). Does nothing if fewer
+#  than 2 aggregate keywords appear before FROM / WHERE.
+#  Supports both "min price max price" and "min and max price".
+# ============================================================
+
+```
+
+**Loggers inside `detect_multi_aggregates()`:**
+
+```python
+logger.info("[STEP 8 | MULTI AGG] %s", select_exprs)
+
+```
+
+---
+
+### STEP 9 — `detect_where()`
+
+```python
+# ============================================================
+#  STEP 9 — WHERE (NULL, BETWEEN, comparisons, LIKE)
+#  Scans primary and joined table columns. Uses claimed_spans
+#  so a generic operator like "is" never overlaps a more
+#  specific pattern like "is greater than" or "is between".
+# ============================================================
+
+```
+
+**Loggers inside `detect_where()`:**
+
+```python
+logger.info("[STEP 9 | WHERE NULL] %s IS NULL", col_match)
+logger.info("[STEP 9 | WHERE BETWEEN] %s BETWEEN %s AND %s", col_match, low, high)
+logger.info("[STEP 9 | WHERE] %s %s %s", col_match, op, raw_val)
+
+```
+
+---
+
+### STEP 10 — `detect_date_range()`
+
+```python
+# ============================================================
+#  STEP 10 — DATE-RANGE FILTERS
+#  Finds a DATE/DATETIME column in the primary or joined table
+#  and converts phrases like "last month", "january 2024",
+#  "in january", or "in 2024" into WHERE clauses.
+# ============================================================
+
+```
+
+**Loggers inside `detect_date_range()`:**
+
+```python
+logger.info("[STEP 10 | DATE CHECK] date_col=%s | q=%s", date_col, q)
+logger.info("[STEP 10 | DATE MONTH] %s", clause)
+logger.info("[STEP 10 | DATE RANGE] %s", clause)
+
+```
+
+---
+
+### STEP 11 — `detect_scalar_subquery()`
+
+```python
+# ============================================================
+#  STEP 11 — SCALAR SUBQUERIES
+#  Converts patterns like "price above average" into:
+#    price > (SELECT AVG(price) FROM products)
+#  and removes any partial literal filter added by Step 9.
+# ============================================================
+
+```
+
+**Loggers inside `detect_scalar_subquery()`:**
+
+```python
+logger.info("[STEP 11 | SUBQUERY] %s", sub_clause)
+
+```
+
+---
+
+### STEP 12 — `detect_having()`
+
+```python
+# ============================================================
+#  STEP 12 — HAVING (post-aggregation filters)
+#  Only runs when both an aggregate and GROUP BY exist.
+#  Handles phrases like "having total greater than 50".
+# ============================================================
+
+```
+
+**Loggers inside `detect_having()`:**
+
+```python
+logger.info("[STEP 12 | HAVING] %s", clause)
+
+```
+
+---
+
+### STEP 13 — `detect_order_by()`
+
+```python
+# ============================================================
+#  STEP 13 — ORDER BY (column + direction)
+#  Checks explicit "order by <col>" first; otherwise falls
+#  back to the aggregate/group-by column or first SELECT col.
+# ============================================================
+
+```
+
+**Loggers inside `detect_order_by()`:**
+
+```python
+logger.info("[STEP 13 | ORDER BY] explicit -> %s %s", col_match, direction)
+logger.info("[STEP 13 | ORDER BY] fallback %s %s", candidate, direction)
+
+```
+
+---
+
+### STEP 14 — `detect_limit()`
+
+```python
+# ============================================================
+#  STEP 14 — LIMIT (top N / first N / limited to N)
+# ============================================================
+
+```
+
+**Loggers inside `detect_limit()`:**
+
+```python
+logger.info("[STEP 14 | LIMIT] explicit limit -> %s", slots["limit"])
+
+```
+
+---
+
+### STEP 15 — `detect_distinct()`
+
+```python
+# ============================================================
+#  STEP 15 — DISTINCT
+# ============================================================
+
+```
+
+**Loggers inside `detect_distinct()`:**
+
+```python
+logger.info("[STEP 15 | DISTINCT] detected")
+
+```
+
+---
+
+### STEP 16 — `detect_write_values()`
+
+```python
+# ============================================================
+#  STEP 16 — WRITE QUERIES (INSERT / UPDATE / DELETE)
+#  Separate branch — does not touch SELECT logic. Extracts
+#  column = value pairs and reuses Step 9 for WHERE clauses.
+# ============================================================
+
+```
+
+**Loggers inside `detect_write_values()`:**
+
+```python
+logger.info("[STEP 16 | WRITE VALUES] %s = %s", col_match, m.group(2))
+
+```
+
+---
+
+### STEP 17 — `build_sql()`
+
+```python
+# ============================================================
+#  STEP 17 — BUILD SQL
+#  Reads the finished slots dict only and emits SQL in strict
+#  clause order. Qualifies ambiguous columns on JOIN queries.
+#  No string-replace patching anywhere.
+# ============================================================
+
+```
+
+**Loggers inside `build_sql()`:**
+*(None needed inside `build_sql()` — `generate_sql_keywords()` logs the final output on exit:)*
+
+```python
+logger.info("[ENTER] generate_sql_keywords(): %s", question)
+logger.info("[EXIT] generate_sql_keywords(): sql=%s", sql)
+
+```
