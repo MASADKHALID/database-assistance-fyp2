@@ -95,6 +95,17 @@ JOIN_TYPE_PATTERN = re.compile(
     r"\b(left|right|full)\s+(?:outer\s+)?join(?:ed)?\b(?:\s+with)?\s+(\w+)", re.IGNORECASE)
 IN_LIST_PATTERN = re.compile(r"\b(?:is|in)\s+(?:in\s+)?(?:the\s+list\s*:?\s*)?([\w\s]+(?:,\s*[\w\s]+)+)", re.IGNORECASE)
 
+MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6,
+    "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9,
+    "october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+}
+_MONTH_NAMES_RE = "|".join(MONTHS.keys())
+MONTH_YEAR_PATTERN = re.compile(rf"\b({_MONTH_NAMES_RE})\s+((?:19|20)\d{{2}})\b", re.IGNORECASE)
+MONTH_ONLY_PATTERN = re.compile(rf"\b(?:in|for|month)\s+({_MONTH_NAMES_RE})\b", re.IGNORECASE)
+YEAR_ONLY_PATTERN  = re.compile(r"\b(?:in|for|year)\s+((?:19|20)\d{2})\b", re.IGNORECASE)
+
 
 # ============================================================
 #  SLOTS — the single shared structure every step writes into.
@@ -114,6 +125,7 @@ def new_slots() -> Dict[str, Any]:
         "group_by_col": None,
         "explicit_plain_cols": [],  # columns named alongside an aggregate
         "where": [],
+        "having": [],
         "order_by_col": None,
         "order_direction": "DESC",
         "limit": 1000,
@@ -559,6 +571,171 @@ def _sql_literal(value: str) -> str:
         return value
     return "'" + value.replace("'", "''") + "'"
 
+# ============================================================
+#  STEP 8B — DATE-RANGE, HAVING & SCALAR SUBQUERIES
+#  Added cleanly into slots["where"] and slots["having"]
+#  without disturbing existing detect_where() logic.
+# ============================================================
+
+from datetime import date, timedelta
+
+DATE_COL_HINTS = ("date", "created", "updated", "time", "timestamp")
+
+
+def _find_date_column(schema: Dict[str, Any], slots: Dict[str, Any]) -> Optional[str]:
+    """Find a DATE/DATETIME column in the primary table (or joined tables)."""
+    tables = [slots["table"]] if slots["table"] else []
+    tables += [j["table"] for j in slots.get("join", [])]
+    for tbl in tables:
+        for col in schema.get("tables", {}).get(tbl, {}).get("columns", []):
+            ctype = (col.get("type") or "").upper()
+            cname = col.get("name", "")
+            if any(t in ctype for t in ("DATE", "TIME")) or any(h in cname.lower() for h in DATE_COL_HINTS):
+                return cname
+    return None
+
+
+def detect_date_range(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -> None:
+    if not slots["table"]:
+        return
+    q = question.lower()
+    date_col = _find_date_column(schema, slots)
+    if not date_col:
+        return
+
+    today = date.today()
+    start_d: Optional[date] = None
+    end_d: Optional[date] = None
+    
+    # Explicit "in the last N days"
+    m_days = re.search(r"\b(?:last|past)\s+(\d+)\s+days?\b", q)
+    if m_days:
+        n = int(m_days.group(1))
+        start_d = today - timedelta(days=n)
+        end_d = today
+    elif "today" in q:
+        start_d = end_d = today
+    elif "yesterday" in q:
+        start_d = end_d = today - timedelta(days=1)
+    elif "last week" in q or "past week" in q:
+        start_d = today - timedelta(days=7)
+        end_d = today
+    elif "this week" in q:
+        start_d = today - timedelta(days=today.weekday())
+        end_d = today
+    elif "this month" in q:
+        start_d = today.replace(day=1)
+        end_d = today
+    elif "last month" in q:
+        first_this = today.replace(day=1)
+        end_d = first_this - timedelta(days=1)
+        start_d = end_d.replace(day=1)
+    elif "this year" in q:
+        start_d = today.replace(month=1, day=1)
+        end_d = today
+    elif "last year" in q:
+        start_d = date(today.year - 1, 1, 1)
+        end_d = date(today.year - 1, 12, 31)
+
+    if start_d and end_d:
+        clause = f"{date_col} BETWEEN '{start_d.isoformat()}' AND '{end_d.isoformat()}'"
+        if clause not in slots["where"]:
+            slots["where"].append(clause)
+            logger.info("[STEP 8B | DATE RANGE] %s", clause)
+
+    if not (start_d and end_d):
+        # 1) Month + any year (e.g., "january 2024", "feb 2025")
+        m_my = MONTH_YEAR_PATTERN.search(q)
+        if m_my:
+            mon = MONTHS[m_my.group(1).lower()]
+            yr = int(m_my.group(2))
+            start_d = date(yr, mon, 1)
+            end_d = date(yr, 12, 31) if mon == 12 else date(yr, mon + 1, 1) - timedelta(days=1)
+        else:
+            # 2) Month only, no year (e.g., "in january") -> matches that month in ANY year
+            m_m = MONTH_ONLY_PATTERN.search(q)
+            if m_m:
+                mon = MONTHS[m_m.group(1).lower()]
+                clause = f"MONTH({date_col}) = {mon}"
+                if clause not in slots["where"]:
+                    slots["where"].append(clause)
+                    logger.info("[STEP 8B | DATE MONTH] %s", clause)
+                return
+
+            # 3) Year only, any year (e.g., "in 2024", "in 2025")
+            m_yr = YEAR_ONLY_PATTERN.search(q)
+            if m_yr:
+                yr = int(m_yr.group(1))
+                start_d = date(yr, 1, 1)
+                end_d = date(yr, 12, 31)
+
+def detect_having(question: str, slots: Dict[str, Any]) -> None:
+    """
+    Detect post-aggregation filters like:
+      - "having total greater than 100"
+      - "with total_amount above 500"
+      - "where count is greater than 5"
+    """
+    if not slots.get("aggregate_func") or not slots.get("group_by_col"):
+        return
+
+    q = question.lower()
+    agg_expr = (
+        "COUNT(*)" if slots["aggregate_col"] == "*"
+        else f"{slots['aggregate_func']}({slots['aggregate_col']})"
+    )
+
+    op_phrases = sorted(OPERATOR_MAP.items(), key=lambda x: -len(x[0]))
+    for phrase, op in op_phrases:
+        if op == "LIKE":
+            continue
+        pattern = re.compile(
+            rf"\b(?:having|with|where)\b[^,.;]*?\b{re.escape(phrase)}\s+(-?\d+(?:\.\d+)?)",
+            re.IGNORECASE,
+        )
+        m = pattern.search(q)
+        if m:
+            val = m.group(1)
+            clause = f"{agg_expr} {op} {val}"
+            if clause not in slots["having"]:
+                slots["having"].append(clause)
+                logger.info("[STEP 8B | HAVING] %s", clause)
+            return
+
+
+def detect_scalar_subquery(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -> None:
+    """
+    Detect scalar aggregate subqueries like:
+      - "products with price above average"
+      - "show all from products where price greater than average price"
+    """
+    if not slots["table"] or slots.get("aggregate_func"):
+        return
+
+    col_names = _column_names(schema, slots["table"])
+    q = question.lower()
+
+    # Match "<col> [is] <op_phrase> [the] (average|avg|maximum|max|minimum|min) [col]"
+    for phrase, op in sorted(OPERATOR_MAP.items(), key=lambda x: -len(x[0])):
+        if op == "LIKE":
+            continue
+        pattern = re.compile(
+            rf"(\w+)\s+(?:is\s+)?{re.escape(phrase)}\s+(?:the\s+)?(average|avg|maximum|max|minimum|min)\b",
+            re.IGNORECASE,
+        )
+        m = pattern.search(q)
+        if m:
+            col_match = fuzzy_match(m.group(1), col_names, threshold=75)
+            agg_kw = m.group(2).lower()
+            sql_func = AGGREGATION_MAP.get(agg_kw)
+            if col_match and sql_func:
+                sub_clause = f"{col_match} {op} (SELECT {sql_func}({col_match}) FROM {slots['table']})"
+                # Remove any partial literal match for the same column added by detect_where()
+                slots["where"] = [w for w in slots["where"] if not w.lower().startswith(f"{col_match.lower()} {op.lower()} '")]
+                if sub_clause not in slots["where"]:
+                    slots["where"].append(sub_clause)
+                    logger.info("[STEP 8B | SUBQUERY] %s", sub_clause)
+                return
 
 # ============================================================
 #  STEP 9 — ORDER BY (column + direction)
@@ -746,6 +923,9 @@ def build_sql(slots: Dict[str, Any], db_type: str, schema: Dict[str, Any] = None
     if grp:
         sql += f" GROUP BY {grp}"
 
+    if slots["having"]:
+        sql += " HAVING " + " AND ".join(slots["having"])
+
     # ORDER BY — use alias if ordering by aggregated column
     ord_col = slots["order_by_col"]
     if ord_col and slots.get("aggregate_func") and slots.get("aggregate_col"):
@@ -789,6 +969,9 @@ def generate_sql_keywords(question: str, schema: Dict[str, Any], db_type: str) -
     else:
         finalize_select(question, schema, slots)
         detect_where(question, schema, slots)
+        detect_date_range(question, schema, slots)
+        detect_scalar_subquery(question, schema, slots)
+        detect_having(question, slots)
         detect_order_by(question, schema, slots)
         detect_limit(question, slots)
         detect_distinct(question, slots)

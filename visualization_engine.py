@@ -106,6 +106,30 @@ CHART_KEYWORD_MAP = {
     "weekly":               "line",
     "timeline":             "line",
 
+    # Scatter plot (two numeric columns, no GROUP BY needed)
+    "scatter plot":         "scatter",
+    "scatter chart":        "scatter",
+    "scatter graph":        "scatter",
+    "scatter":              "scatter",
+    "correlation":          "scatter",
+    "relationship between": "scatter",
+    "vs":                   "scatter",
+
+    # Tier 3: Multi-series charts (multiple numeric columns)
+    "stacked bar chart":    "stackedBar",
+    "stacked bar graph":    "stackedBar",
+    "stacked bar":          "stackedBar",
+    "stacked column":       "stackedBar",
+    "grouped bar chart":    "groupedBar",
+    "grouped bar graph":    "groupedBar",
+    "grouped bar":          "groupedBar",
+    "multi bar chart":      "groupedBar",
+    "multi bar":            "groupedBar",
+    "multi line chart":     "multiLine",
+    "multi line graph":     "multiLine",
+    "multi line":           "multiLine",
+    "multiple lines":       "multiLine",
+
     # Table only
     "as table":             "table",
     "in table":             "table",
@@ -193,6 +217,157 @@ def build_chart_config(chart_type: str, results: List[Dict],
     """
     if chart_type == "table" or not results or not columns:
         return {"type": "table", "data": None}
+
+    # ── Scatter Plot: {x, y} points from two numeric columns ──
+    if chart_type == "scatter":
+        numeric_hints = ["count","sum","avg","total","amount","price",
+                         "quantity","stock","salary","sales","revenue","score","gpa"]
+        num_cols = []
+        for col in columns:
+            if any(h in col.lower() for h in numeric_hints):
+                num_cols.append(col)
+            else:
+                sample = next((r.get(col) for r in results if r.get(col) is not None), None)
+                if isinstance(sample, (int, float)):
+                    num_cols.append(col)
+
+        if len(num_cols) < 2:
+            # Fallback to table if fewer than 2 numeric columns
+            return {"type": "table", "data": None}
+
+        x_col, y_col = num_cols[0], num_cols[1]
+        points = []
+        for row in results:
+            try:
+                xv = float(row.get(x_col)) if row.get(x_col) is not None else None
+                yv = float(row.get(y_col)) if row.get(y_col) is not None else None
+                if xv is not None and yv is not None:
+                    points.append({"x": xv, "y": yv})
+            except (ValueError, TypeError):
+                continue
+
+        if not points:
+            return {"type": "table", "data": None}
+
+        return {
+            "type":      "scatter",
+            "label_col": x_col,
+            "value_col": y_col,
+            "data": {
+                "datasets": [{
+                    "label":           f"{y_col.replace('_',' ').title()} vs {x_col.replace('_',' ').title()}",
+                    "data":            points,
+                    "backgroundColor": "rgba(99, 102, 241, 0.75)",
+                    "borderColor":     "rgba(99, 102, 241, 1)",
+                    "pointRadius":     5,
+                    "pointHoverRadius": 7,
+                }]
+            },
+            "options": {
+                "responsive":          True,
+                "maintainAspectRatio": True,
+                "plugins": {
+                    "legend": {"display": True},
+                    "title": {
+                        "display": True,
+                        "text":    f"{y_col.replace('_',' ').title()} vs {x_col.replace('_',' ').title()}",
+                        "font":    {"size": 14}
+                    }
+                },
+                "scales": {
+                    "x": {
+                        "type":  "linear",
+                        "title": {"display": True, "text": x_col.replace("_", " ").title()}
+                    },
+                    "y": {
+                        "beginAtZero": True,
+                        "title": {"display": True, "text": y_col.replace("_", " ").title()}
+                    }
+                }
+            }
+        }
+
+    # ── Tier 3: Multi-Series (stackedBar, groupedBar, multiLine) ──
+    if chart_type in ("stackedBar", "groupedBar", "multiLine"):
+        label_col = columns[0]
+        numeric_hints = ["count","sum","avg","total","amount","price",
+                         "quantity","stock","salary","sales","revenue","score","gpa"]
+        num_cols = []
+        for col in columns[1:]:
+            if any(h in col.lower() for h in numeric_hints):
+                num_cols.append(col)
+            else:
+                sample = next((r.get(col) for r in results if r.get(col) is not None), None)
+                if isinstance(sample, (int, float)):
+                    num_cols.append(col)
+
+        if not num_cols:
+            return {"type": "table", "data": None}
+
+        COLORS = [
+            "rgba(99, 102, 241, 0.8)",
+            "rgba(16, 185, 129, 0.8)",
+            "rgba(245, 158, 11, 0.8)",
+            "rgba(239, 68, 68, 0.8)",
+            "rgba(59, 130, 246, 0.8)",
+            "rgba(168, 85, 247, 0.8)",
+        ]
+        BORDER_COLORS = [c.replace("0.8", "1") for c in COLORS]
+
+        labels = [str(row.get(label_col, "")) for row in results]
+        datasets = []
+        for idx, col in enumerate(num_cols):
+            vals = []
+            for row in results:
+                v = row.get(col, 0)
+                try:
+                    vals.append(float(v) if v is not None else 0)
+                except (ValueError, TypeError):
+                    vals.append(0)
+            color_idx = idx % len(COLORS)
+            datasets.append({
+                "label":           col.replace("_", " ").title(),
+                "data":            vals,
+                "backgroundColor": COLORS[color_idx],
+                "borderColor":     BORDER_COLORS[color_idx],
+                "borderWidth":     2,
+                "fill":            False,
+                "tension":         0.35 if chart_type == "multiLine" else 0,
+            })
+
+        is_stacked = chart_type == "stackedBar"
+        js_type = "line" if chart_type == "multiLine" else "bar"
+        title_cols = ", ".join(c.replace("_", " ").title() for c in num_cols)
+
+        return {
+            "type":      js_type,
+            "label_col": label_col,
+            "value_col": num_cols[0],
+            "data": {
+                "labels":   labels,
+                "datasets": datasets
+            },
+            "options": {
+                "responsive":          True,
+                "maintainAspectRatio": True,
+                "plugins": {
+                    "legend": {"display": True},
+                    "title": {
+                        "display": True,
+                        "text":    f"{title_cols} by {label_col.replace('_',' ').title()}",
+                        "font":    {"size": 14}
+                    }
+                },
+                "scales": {
+                    "x": {"stacked": is_stacked, "grid": {"display": False}},
+                    "y": {
+                        "stacked":     is_stacked,
+                        "beginAtZero": True,
+                        "grid":        {"color": "rgba(0,0,0,0.05)"}
+                    }
+                }
+            }
+        }
 
     # Find label column (first col — usually category/group)
     label_col = columns[0] if columns else None

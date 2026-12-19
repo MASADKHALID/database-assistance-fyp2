@@ -808,12 +808,21 @@
 
   const KSQL_KEYWORDS = [
     'show all from', 'count from', 'total', 'average', 'max', 'min',
-    'from', 'where', 'grouped by', 'joined with', 'inner join', 'left join',
+    'from', 'where', 'grouped by', 'having', 'having total greater than',
+    'having count above', 'joined with', 'inner join', 'left join',
     'right join', 'full outer join', 'order by', 'ascending', 'descending',
     'top 5', 'top 10',
+    'last month', 'this month', 'last year', 'this year', 'past 30 days',
+    'in',
+    'january', 'february', 'march', 'april', 'may', 'june',
+    'july', 'august', 'september', 'october', 'november', 'december',
+    'above average', 'greater than average',
     'as bar chart', 'as horizontal bar chart', 'as pie chart',
     'as doughnut chart', 'as line chart', 'as area chart',
-    'as polar area chart', 'as radar chart'
+    'as polar area chart', 'as radar chart', 'as scatter plot',
+    'as grouped bar chart', 'as stacked bar chart',
+    'as multi line chart', 'as multiline chart',
+    'side by side', 'separate lines'
   ];
 
   const BACKEND_URL = 'http://localhost:8000';
@@ -931,6 +940,24 @@
       const fkCols = (meta.foreign_keys || []).map(f => f.column);
 
       const numCol  = cols.find(c => isNumericType(c.type) && !isBadAggCol(c.name, pks, fkCols));
+      const numCols = cols.filter(c => isNumericType(c.type) && !isBadAggCol(c.name, pks, fkCols));
+      if (numCols.length >= 2) {
+        const q = `show all from ${t} as scatter plot`;
+        pushTo('viz', {
+          label: `${t}: ${numCols[0].name} vs ${numCols[1].name} (scatter)`,
+          query: q,
+          model: 'viz_engine',
+          viz: true
+        });
+      }
+      if (numCols.length >= 2 && catCol) {
+        pushTo('viz', {
+          label: `${t}: ${catCol.name} stacked bar`,
+          query: `show all from ${t} as stacked bar chart`,
+          model: 'viz_engine',
+          viz: true
+        });
+      }
       const catCol  = cols.find(c => isTextType(c.type) && !isBadGroupCol(c.name));
       const dateCol = cols.find(c => isDateType(c.type));
 
@@ -948,6 +975,23 @@
       }
       if (dateCol) {
         pushTo('where', { label: `${t} recent (${dateCol.name})`, query: `show all from ${t} order by ${dateCol.name} descending` });
+      }
+      if (dateCol) {
+        pushTo('where', { label: `${t} last month`, query: `show all from ${t} last month` });
+        pushTo('where', { label: `${t} last year`, query: `show all from ${t} last year` });
+        pushTo('where', { label: `${t} this month`, query: `show all from ${t} this month` });
+      }
+      if (numCol && catCol) {
+        pushTo('agg', {
+          label: `${t}: ${catCol.name} having > 50`,
+          query: `total ${numCol.name} from ${t} grouped by ${catCol.name} having total greater than 50`
+        });
+      }
+      if (numCol) {
+        pushTo('where', {
+          label: `${t}: ${numCol.name} > avg`,
+          query: `show all from ${t} where ${numCol.name} above average`
+        });
       }
 
       if (numCol && catCol) {
