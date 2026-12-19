@@ -636,13 +636,6 @@ def detect_date_range(question: str, schema: Dict[str, Any], slots: Dict[str, An
     elif "last year" in q:
         start_d = date(today.year - 1, 1, 1)
         end_d = date(today.year - 1, 12, 31)
-
-    if start_d and end_d:
-        clause = f"{date_col} BETWEEN '{start_d.isoformat()}' AND '{end_d.isoformat()}'"
-        if clause not in slots["where"]:
-            slots["where"].append(clause)
-            logger.info("[STEP 8B | DATE RANGE] %s", clause)
-
     if not (start_d and end_d):
         # 1) Month + any year (e.g., "january 2024", "feb 2025")
         m_my = MONTH_YEAR_PATTERN.search(q)
@@ -668,6 +661,11 @@ def detect_date_range(question: str, schema: Dict[str, Any], slots: Dict[str, An
                 yr = int(m_yr.group(1))
                 start_d = date(yr, 1, 1)
                 end_d = date(yr, 12, 31)
+    if start_d and end_d:
+        clause = f"{date_col} BETWEEN '{start_d.isoformat()}' AND '{end_d.isoformat()}'"
+        if clause not in slots["where"]:
+            slots["where"].append(clause)
+            logger.info("[STEP 8B | DATE RANGE] %s", clause)
 
 def detect_having(question: str, slots: Dict[str, Any]) -> None:
     """
