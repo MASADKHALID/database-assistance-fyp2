@@ -138,8 +138,10 @@ CHART_KEYWORD_MAP = {
 }
 
 # ============================================================
-#  AUTO-DETECT CHART TYPE FROM SQL + COLUMNS
-#  When user does not specify chart type
+#  STEP 3 — AUTO-DETECT CHART TYPE (SQL + column fallback)
+#  GROUP BY + date col -> line
+#  GROUP BY + agg      -> bar
+#  Default             -> table
 # ============================================================
 
 def auto_detect_chart(sql: str, columns: List[str], question: str) -> str:
@@ -161,23 +163,24 @@ def auto_detect_chart(sql: str, columns: List[str], question: str) -> str:
     has_group_by = "GROUP BY" in sql_upper
 
     if has_group_by and has_date_col:
-        logger.info("[VIZ] Auto-detect: GROUP BY + date col → line")
+        logger.info("[VIZ STEP 3 | AUTO] GROUP BY + date col -> line")
         return "line"
 
     # Aggregation + GROUP BY → bar chart
     has_agg = any(f in sql_upper for f in ["SUM(","COUNT(","AVG(","MAX(","MIN("])
     if has_group_by and has_agg:
-        logger.info("[VIZ] Auto-detect: GROUP BY + AGG → bar")
+        logger.info("[VIZ STEP 3 | AUTO] GROUP BY + AGG → bar")
         return "bar"
 
     # Default → table
-    logger.info("[VIZ] Auto-detect: default → table")
+    logger.info("[VIZ STEP 3 | AUTO] Auto-detect: default → table")
     return "table"
 
 
 # ============================================================
-#  DETECT CHART TYPE FROM QUESTION
-#  Check CHART_KEYWORD_MAP against user question
+#  STEP 2 — DETECT CHART TYPE (explicit keyword first)
+#  Checks CHART_KEYWORD_MAP longest-match first. Falls back
+#  to Step 3 (auto_detect_chart) if no keyword is found.
 # ============================================================
 
 def detect_chart_type(question: str, sql: str, columns: List[str]) -> str:
@@ -192,16 +195,19 @@ def detect_chart_type(question: str, sql: str, columns: List[str]) -> str:
     for keyword, chart_type in sorted(
             CHART_KEYWORD_MAP.items(), key=lambda x: -len(x[0])):
         if keyword in q_lower:
-            logger.info("[VIZ] Chart keyword '%s' → %s", keyword, chart_type)
+            logger.info("[VIZ STEP 2 | CHART KEYWORD] '%s' -> %s", keyword, chart_type)
             return chart_type
 
     # Auto-detect from SQL
     return auto_detect_chart(sql, columns, question)
 
-
 # ============================================================
-#  BUILD CHART CONFIG
-#  Returns chart.js compatible configuration
+#  STEP 4 — BUILD CHART.JS CONFIG
+#  Branches:
+#    4A: Scatter plot ({x, y} from 2 numeric columns)
+#    4B: Multi-series (stackedBar, groupedBar, multiLine)
+#    4C: Standard single-series (bar, hbar, pie, doughnut,
+#        polarArea, radar, line, area)
 # ============================================================
 
 def build_chart_config(chart_type: str, results: List[Dict],
@@ -248,6 +254,8 @@ def build_chart_config(chart_type: str, results: List[Dict],
 
         if not points:
             return {"type": "table", "data": None}
+
+        logger.info("[VIZ STEP 4 | SCATTER] x=%s y=%s points=%d", x_col, y_col, len(points))
 
         return {
             "type":      "scatter",
@@ -338,6 +346,8 @@ def build_chart_config(chart_type: str, results: List[Dict],
         is_stacked = chart_type == "stackedBar"
         js_type = "line" if chart_type == "multiLine" else "bar"
         title_cols = ", ".join(c.replace("_", " ").title() for c in num_cols)
+
+        logger.info("[VIZ STEP 4 | MULTI SERIES] type=%s labels=%d series=%d", chart_type, len(labels), len(datasets))
 
         return {
             "type":      js_type,
@@ -488,8 +498,7 @@ def build_chart_config(chart_type: str, results: List[Dict],
         }
     }
 
-    logger.info("[VIZ] Chart config built: type=%s labels=%d values=%d",
-                chart_type, len(labels), len(values))
+    logger.info("[VIZ STEP 4 | CONFIG BUILT] type=%s labels=%d values=%d", chart_type, len(labels), len(values))
     return config
 
 
@@ -522,8 +531,25 @@ def generate_sql_with_viz(question: str, schema: Dict,
     """
     logger.info("[VIZ ENGINE] Input: '%s'", question)
 
-    # Step 1 — Generate SQL using keyword engine
-    # Remove chart keywords so they don't confuse SQL detection
+# ============================================================
+    #  STEP 1 — CLEAN QUESTION & GENERATE SQL
+    #  Removes chart keywords so they do not confuse SQL parsing,
+    #  then delegates SQL generation to keyword_sql_engine.py.
+    # ============================================================
+    clean_question = question
+    for kw in CHART_KEYWORD_MAP.keys():
+        clean_question = re.sub(
+            rf"\b{re.escape(kw)}\b", "", clean_question,
+            flags=re.IGNORECASE
+        ).strip()
+
+    # Also remove trailing "as" if left over
+    clean_question = re.sub(r"\s+as\s*$", "", clean_question).strip()
+    logger.info("[VIZ STEP 1 | CLEAN SQL INPUT] '%s'", clean_question)
+
+    sql, explanation, confidence, trace = generate_sql_keywords(
+        clean_question, schema, db_type
+    )
     clean_question = question
     for kw in CHART_KEYWORD_MAP.keys():
         clean_question = re.sub(
@@ -540,16 +566,22 @@ def generate_sql_with_viz(question: str, schema: Dict,
         clean_question, schema, db_type
     )
 
-    # Step 2 — Detect chart type
+    # ============================================================
+    #  STEP 2 & 3 — DETECT CHART TYPE (keyword or auto-detect)
+    # ============================================================
     chart_type = detect_chart_type(question, sql, columns or [])
 
-    # Step 3 — Build chart config (if results available)
+    # ============================================================
+    #  STEP 4 — BUILD CHART CONFIG (if results exist)
+    # ============================================================
     chart_config = {}
     if results and columns and chart_type != "table":
         chart_config = build_chart_config(chart_type, results, columns, sql)
     else:
         chart_config = {"type": chart_type, "data": None}
-
+    # ============================================================
+    #  STEP 5 — EXIT
+    # ============================================================
     logger.info("[VIZ ENGINE] Done: sql=%s chart=%s", sql[:60], chart_type)
 
     return sql, explanation, confidence, chart_type, chart_config, trace
