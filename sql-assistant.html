@@ -186,7 +186,7 @@
     background: var(--danger-bg);
   }
 
-  /* Word Autocomplete Popup */
+  /* Inline Word-Pointer Autocomplete */
   .input-wrap {
     position: relative;
     flex: 1;
@@ -195,40 +195,41 @@
   .input-wrap textarea { width: 100%; }
   .autocomplete-popup {
     position: absolute;
-    left: 0;
-    right: 0;
-    bottom: calc(100% + 6px);
-    background: var(--bg-primary);
-    border: 0.5px solid var(--border-mid);
-    border-radius: var(--radius-md);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
-    max-height: 180px;
-    overflow-y: auto;
     z-index: 50;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 0.5px solid var(--accent);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+    cursor: pointer;
+    white-space: nowrap;
     display: none;
   }
-  .autocomplete-popup.open { display: block; }
-  .ac-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 11px;
-    font-size: 12.5px;
-    color: var(--text-primary);
-    cursor: pointer;
-    border-bottom: 0.5px solid var(--border-light);
+  .autocomplete-popup.open { display: inline-flex; align-items: center; gap: 6px; }
+  .autocomplete-popup::after {
+    content: "";
+    position: absolute;
+    bottom: -5px;
+    left: 12px;
+    border-width: 5px 5px 0 5px;
+    border-style: solid;
+    border-color: var(--accent) transparent transparent transparent;
   }
-  .ac-item:last-child { border-bottom: none; }
-  .ac-item:hover, .ac-item.selected {
-    background: var(--accent-bg);
-    color: var(--accent-text);
-  }
+  .ac-match { color: var(--accent-text); font-weight: 700; }
   .ac-kind {
-    font-size: 10px;
+    font-size: 9.5px;
     font-weight: 600;
     text-transform: uppercase;
     color: var(--text-hint);
     letter-spacing: 0.04em;
+  }
+  .ac-hint {
+    font-size: 9.5px;
+    color: var(--text-hint);
+    margin-left: 2px;
   }
 
   /* Card Export & Pin Buttons */
@@ -420,6 +421,35 @@
   .rtable tr:last-child td { border-bottom: none; }
   .rtable tr:hover td { background: var(--bg-secondary); }
   .null-val { color: var(--text-hint); font-style: italic; }
+
+  /* alert mode */
+  .safety-tip {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+    line-height: 1.45;
+    max-width: 580px;
+  }
+  .safety-tip.warn {
+    background: #FFFBEB;
+    color: #92400E;
+    border: 0.5px solid #F59E0B;
+  }
+  .safety-tip.blocked {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border: 0.5px solid var(--danger-border);
+  }
+  @media (prefers-color-scheme: dark) {
+    .safety-tip.warn {
+      background: rgba(245, 158, 11, 0.14);
+      color: #FCD34D;
+      border-color: rgba(245, 158, 11, 0.45);
+    }
+  }
 
   /* Agent thinking steps */
   .thinking-box { max-width: 580px; border: 0.5px solid var(--border-light); border-radius: var(--radius-md); overflow: hidden; }
@@ -739,7 +769,7 @@
           <option value="mssql">Microsoft SQL Server</option>
           <option value="snowflake">Snowflake</option>
           <option value="excel">Excel (.xlsx)</option>
-          <option value="csv">CSV</option>
+          <!-- <option value="csv">CSV</option> -->
         </select>
         <label>Host</label>
         <input type="text" id="dbHost" placeholder="localhost" />
@@ -751,6 +781,11 @@
         <input type="password" id="dbPass" placeholder="••••••••" />
         <label>Database Name</label>
         <input type="text" id="dbName" placeholder="my_database" />
+        <div id="snowflakeFields" style="display:none">
+          <label>Warehouse</label>
+          <input type="text" id="dbWarehouse" placeholder="COMPUTE_WH" />
+        </div>
+
       </div>
       <div class="field-group" id="fileFields" style="display:none">
         <label>File Path (on this PC)</label>
@@ -794,11 +829,11 @@
         <div class="model-select-wrap">
           <label for="modelSelect">Model</label>
           <select id="modelSelect">
-            <option value="auto">⚡ Auto (K-SQL → AI fallback)</option>
-            <option value="openrouter">🌐 OpenRouter</option>
+            <!--<option value="auto">⚡ Auto (K-SQL → AI fallback)</option>-->
+            <!--<option value="openrouter">🌐 OpenRouter</option>-->
             <option value="keyword_engine">🔑 K-SQL Engine</option>
             <option value="viz_engine">📊 Visualization Engine</option>
-            <option value="nlp_engine">🧠 NLP Engine (spaCy + Keyword)</option>
+            <!-- <option value="nlp_engine">🧠 NLP Engine (spaCy + Keyword)</option> -->
           </select>
         </div>
         <div class="input-wrap">
@@ -833,22 +868,52 @@
   let _reportLayout = 'detailed';
 
   const KSQL_KEYWORDS = [
-    'show all from', 'count from', 'total', 'average', 'max', 'min',
-    'from', 'where', 'grouped by', 'having', 'having total greater than',
-    'having count above', 'joined with', 'inner join', 'left join',
-    'right join', 'full outer join', 'order by', 'ascending', 'descending',
-    'top 5', 'top 10',
-    'last month', 'this month', 'last year', 'this year', 'past 30 days',
-    'in',
+    /*Basic SQL & Aggregation*/
+    'show', 'all', 'from', 'count', 'total', 'sum', 'average', 'avg', 'mean',
+    'max', 'maximum', 'highest', 'greatest', 'largest',
+    'min', 'minimum', 'lowest', 'smallest', 'fewest',
+
+    /*Filtering & Comparisons*/
+    'where', 'having', 'only', 'contains', 'includes', 'like',
+    'starts', 'ends', 'similar', 'between', 'equals', 'equal',
+    'is', 'not', 'except', 'excluding', 'missing', 'null', 'empty', 'blank',
+    'greater', 'less', 'than', 'above', 'below', 'over', 'under',
+    'higher', 'lower', 'larger', 'smaller', 'bigger', 'fewer', 'more',
+    'at', 'least', 'most', 'no', 'exceeds',
+
+    /*Sorting & Limits*/
+    'order', 'sort', 'ascending', 'descending', 'asc', 'desc',
+    'top', 'bottom', 'best', 'worst', 'first', 'last',
+    'limit', 'limited', 'to',
+
+    /*Grouping & Distinct*/
+    'group', 'grouped', 'by', 'per', 'each', 'every',
+    'distinct', 'unique', 'different',
+
+    /*Joins*/
+    'join', 'joined', 'with', 'inner', 'left', 'right', 'full', 'outer',
+
+    /*CRUD (Preview-Only — 'drop' and 'create' removed to match Error 201 block)*/
+    'insert', 'add', 'new', 'record', 'records',
+    'update', 'change', 'modify', 'set',
+    'delete', 'remove',
+
+    /*Columns*/
+    'column', 'columns',
+
+    /*Charts*/
+    'chart', 'charts', 'as', 'bar', 'horizontal', 'pie', 'doughnut',
+    'line', 'area', 'polar', 'radar', 'scatter', 'plot', 'stacked',
+    'multi', 'multiline',
+
+    /*Date Filters*/
+    'last', 'this', 'year', 'month', 'past', 'days',
     'january', 'february', 'march', 'april', 'may', 'june',
     'july', 'august', 'september', 'october', 'november', 'december',
-    'above average', 'greater than average',
-    'as bar chart', 'as horizontal bar chart', 'as pie chart',
-    'as doughnut chart', 'as line chart', 'as area chart',
-    'as polar area chart', 'as radar chart', 'as scatter plot',
-    'as grouped bar chart', 'as stacked bar chart',
-    'as multi line chart', 'as multiline chart',
-    'side by side', 'separate lines'
+    'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
+
+    /*Comparison Symbols*/
+    '=', '!=', '>', '<', '>=', '<=',
   ];
 
   const BACKEND_URL = 'http://localhost:8000';
@@ -1011,7 +1076,7 @@
       if (numCol && catCol) {
         pushTo('agg', {
           label: `${t}: ${catCol.name} having > 50`,
-          query: `total ${numCol.name} from ${t} grouped by ${catCol.name} having total greater than 50`
+          query: `total ${numCol.name} from ${t} grouped by ${catCol.name} having total ${numCol.name} greater than 50`
         });
       }
       if (numCol) {
@@ -1020,7 +1085,76 @@
           query: `show all from ${t} where ${numCol.name} above average`
         });
       }
+      // ── DISTINCT ──────────────────────────────────────────────
+      if (catCol) {
+        pushTo('explore', {
+          label: `unique ${catCol.name} (${t})`,
+          query: `show distinct ${catCol.name} from ${t}`
+        });
+      }
 
+      // ── IS NULL + IS NOT NULL ─────────────────────────────────
+      if (catCol) {
+        pushTo('where', {
+          label: `${t}: ${catCol.name} is null`,
+          query: `show all from ${t} where ${catCol.name} is null`
+        });
+        pushTo('where', {
+          label: `${t}: ${catCol.name} contains "a"`,
+          query: `show all from ${t} where ${catCol.name} contains a`
+        });
+      }
+
+      // ── BETWEEN & BOTTOM-N ────────────────────────────────────
+      if (numCol) {
+        pushTo('where', {
+          label: `${t}: ${numCol.name} 10..100`,
+          query: `show all from ${t} where ${numCol.name} is between 10 and 100`
+        });
+        pushTo('agg', {
+          label: `min & max ${numCol.name} (${t})`,
+          query: `show min and max ${numCol.name} from ${t}`
+        });
+        pushTo('agg', {
+          label: `bottom 5 ${t} by ${numCol.name}`,
+          query: `top 5 from ${t} order by ${numCol.name} ascending`
+        });
+      }
+
+      // ── EXTRA DATE FILTERS ────────────────────────────────────
+      if (dateCol) {
+        pushTo('where', {
+          label: `${t} this year`,
+          query: `show all from ${t} this year`
+        });
+        pushTo('where', {
+          label: `${t} last 30 days`,
+          query: `show all from ${t} in the last 30 days`
+        });
+        pushTo('where', {
+          label: `${t} in 2024`,
+          query: `show all from ${t} in 2024`
+        });
+      }
+
+      // ── HAVING WITH COUNT ─────────────────────────────────────
+      if (catCol) {
+        pushTo('agg', {
+          label: `${t}: ${catCol.name} count > 2`,
+          query: `count from ${t} grouped by ${catCol.name} having count greater than 2`
+        });
+      }
+
+      // ── EXTRA VIZ: AVG BY CATEGORY ────────────────────────────
+      if (numCol && catCol) {
+        const avgQ = `average ${numCol.name} from ${t} grouped by ${catCol.name}`;
+        pushTo('viz', {
+          label: `${t}: avg ${numCol.name} bar`,
+          query: `${avgQ} as bar chart`,
+          model: 'viz_engine',
+          viz: true
+        });
+      }
       if (numCol && catCol) {
         const q = `total ${numCol.name} from ${t} grouped by ${catCol.name}`;
         pushTo('agg', { label: q, query: q });
@@ -1253,6 +1387,38 @@
     return { word: match[1], start: pos - match[1].length, end: pos };
   }
 
+  function positionAutocompletePointer(ta, charIndex) {
+    const popup = document.getElementById('acPopup');
+    if (!popup) return;
+    const mirror = document.createElement('div');
+    const style = window.getComputedStyle(ta);
+    [
+      'fontFamily', 'fontSize', 'fontWeight', 'lineHeight',
+      'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft',
+      'borderWidth', 'boxSizing', 'letterSpacing'
+    ].forEach(p => { mirror.style[p] = style[p]; });
+
+    mirror.style.position = 'absolute';
+    mirror.style.visibility = 'hidden';
+    mirror.style.whiteSpace = 'pre-wrap';
+    mirror.style.wordWrap = 'break-word';
+    mirror.style.width = ta.offsetWidth + 'px';
+
+    mirror.textContent = ta.value.slice(0, charIndex);
+    const span = document.createElement('span');
+    span.textContent = '|';
+    mirror.appendChild(span);
+
+    document.body.appendChild(mirror);
+    const rawLeft = span.offsetLeft - ta.scrollLeft;
+    const maxLeft = Math.max(0, ta.offsetWidth - 160);
+    const bottomOffset = (ta.offsetHeight - (span.offsetTop - ta.scrollTop)) + 6;
+    document.body.removeChild(mirror);
+
+    popup.style.left = Math.min(Math.max(0, rawLeft), maxLeft) + 'px';
+    popup.style.bottom = Math.max(ta.offsetHeight + 6, bottomOffset) + 'px';
+  }
+
   function updateAutocomplete(ta) {
     const popup = document.getElementById('acPopup');
     if (!popup) return;
@@ -1265,26 +1431,23 @@
     const q = info.word.toLowerCase();
     const dict = buildAutocompleteDict();
     _acMatches = dict
-      .filter(item => item.text.toLowerCase().includes(q) && item.text.toLowerCase() !== q)
-      .sort((a, b) => {
-        const aStarts = a.text.toLowerCase().startsWith(q) ? 0 : 1;
-        const bStarts = b.text.toLowerCase().startsWith(q) ? 0 : 1;
-        return aStarts - bStarts || a.text.length - b.text.length;
-      })
-      .slice(0, 7);
+      .filter(item => item.text.toLowerCase().startsWith(q) && item.text.toLowerCase() !== q)
+      .sort((a, b) => a.text.length - b.text.length)
+      .slice(0, 1);
 
     if (!_acMatches.length) {
       closeAutocomplete();
       return;
     }
 
+    const m = _acMatches[0];
     _acIndex = 0;
-    popup.innerHTML = _acMatches.map((m, i) =>
-      `<div class="ac-item${i === 0 ? ' selected' : ''}" onmousedown="applyAutocomplete(${i}, event)">
-        <span>${esc(m.text)}</span>
-        <span class="ac-kind">${m.kind}</span>
-      </div>`
-    ).join('');
+    popup.innerHTML =
+      `<span class="ac-match">${esc(m.text)}</span>` +
+      `<span class="ac-kind">${m.kind}</span>` +
+      `<span class="ac-hint">Tab / Enter</span>`;
+    popup.onmousedown = (e) => applyAutocomplete(0, e);
+    positionAutocompletePointer(ta, info.start);
     popup.classList.add('open');
   }
 
@@ -1543,8 +1706,10 @@
 
   document.getElementById('dbType').addEventListener('change', function () {
     const isFile = this.value === 'excel' || this.value === 'csv';
+    const isSnowflake = this.value === 'snowflake';
     document.getElementById('serverFields').style.display = isFile ? 'none' : 'block';
     document.getElementById('fileFields').style.display   = isFile ? 'block' : 'none';
+    document.getElementById('snowflakeFields').style.display = isSnowflake ? 'block' : 'none';
     document.getElementById('dbPort').placeholder = this.value === 'mysql' ? '3306' : '1433';
     updateDbIcon(this.value, isConnected());
   });
@@ -1569,6 +1734,7 @@
     document.getElementById('dbPass').value = '';
     document.getElementById('dbName').value = '';
     document.getElementById('dbFilePath').value = '';
+    document.getElementById('dbWarehouse').value = '';
 
     document.getElementById('dbType').dispatchEvent(new Event('change'));
     setConnectedUI(false);
@@ -1597,6 +1763,7 @@
         if (c.port)     document.getElementById('dbPort').value = c.port;
         if (c.username) document.getElementById('dbUser').value = c.username;
         if (c.database) document.getElementById('dbName').value = c.database;
+        if (c.warehouse) document.getElementById('dbWarehouse').value = c.warehouse;
         connConfig = c;
         setConnectedUI(true);
       }
@@ -1634,7 +1801,10 @@
         port:     parseInt(document.getElementById('dbPort').value) || (dbType === 'mysql' ? 3306 : 1433),
         username: document.getElementById('dbUser').value.trim(),
         password: document.getElementById('dbPass').value,
-        database: document.getElementById('dbName').value.trim()
+        database: document.getElementById('dbName').value.trim(),
+        ...(dbType === 'snowflake' && {
+          warehouse: document.getElementById('dbWarehouse').value.trim() || 'COMPUTE_WH'
+        })
       };
       if (!c.host || !c.username || !c.database) {
         document.getElementById('connStatus').innerHTML =
@@ -1973,7 +2143,7 @@
 
       const cardId = 'card_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       window._cardStore[cardId] = {
-        question: q,
+        question: data.effective_question || q,
         sql: data.sql || '',
         rows: data.results || [],
         chartId: null
@@ -2007,9 +2177,36 @@
       const hasClarification = !!(data.needs_clarification && data.clarification_questions && data.clarification_questions.length);
 
       if (hasClarification) {
-        html += makeClarification(data.clarification_questions, q);
-        setBotAnimation('error', 'Diag Agent · Issue Found', data.clarification_questions[0]);
+        if (data.mode === 'blocked') {
+          html += `<div class="safety-tip blocked">
+            <span>🚫</span>
+            <span><strong>Blocked for Safety:</strong> ${esc(data.clarification_questions[0])}</span>
+          </div>`;
+          setBotAnimation('error', 'Diag Agent · Blocked', data.clarification_questions[0]);
+        } else {
+          html += makeClarification(data.clarification_questions, q);
+          setBotAnimation('error', 'Diag Agent · Issue Found', data.clarification_questions[0]);
+        }
       } else {
+        const sqlUpper = (data.sql || '').trim().toUpperCase();
+        const isCrudWrite = sqlUpper.startsWith('INSERT') ||
+                            sqlUpper.startsWith('UPDATE') ||
+                            sqlUpper.startsWith('DELETE');
+
+        if (isCrudWrite) {
+          const hasWhere = sqlUpper.includes(' WHERE ');
+          const extraTip = ((sqlUpper.startsWith('UPDATE') || sqlUpper.startsWith('DELETE')) && !hasWhere)
+            ? ' No WHERE clause detected — this would affect the entire table!'
+            : ' Review the WHERE clause carefully before running.';
+          html += `<div class="safety-tip warn">
+            <span>⚠️</span>
+            <span><strong>Preview Only (No Data Changed):</strong>${extraTip}</span>
+          </div>`;
+          setBotAnimation('error', 'Diag Agent · Preview Only', 'Modify query detected. Preview only — database was not changed.');
+        } else {
+          setBotAnimation('default', 'Diag Agent · OK', 'Response looks clean. Ready for your next query.');
+        }
+
         if (data.sql) html += makeSQL(data.sql);
         if ((data.columns && data.columns.length > 0) || (data.results && data.results.length > 0)) {
           html += makeTable(data.results || [], data.columns || []);
@@ -2017,7 +2214,6 @@
         if (data.chart_type && data.chart_type !== 'table' && data.chart_config && data.chart_config.data) {
           html += renderChart(data.chart_config, cardId);
         }
-        setBotAnimation('default', 'Diag Agent · OK', 'Response looks clean. Ready for your next query.');
       }
 
       aiBubble.innerHTML = html || makeError('Empty response from server.');
