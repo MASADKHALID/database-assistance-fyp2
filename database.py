@@ -164,7 +164,7 @@ def get_connection(config):
             user=config.username,
             password=config.password,
             database=config.database,
-            warehouse="SNOWFLAKE_LEARNING_WH",     # change to your warehouse name
+            warehouse=config.warehouse or "COMPUTE_WH",     # change to your warehouse name
             login_timeout=30
         )
         return conn

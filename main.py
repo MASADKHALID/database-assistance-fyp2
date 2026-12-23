@@ -33,6 +33,14 @@ from nlp_rewriter import rewrite_and_generate
 #new model
 from visualization_engine import generate_sql_with_viz
 from diagnostic_agent import diagnose_query_failure
+from context_manager import (
+    get_context,
+    is_follow_up,
+    is_chart_only_follow_up,
+    merge_follow_up,
+    save_context,
+    clear_context,
+)
 
 
 # Force unbuffered output so prints show immediately
@@ -70,6 +78,7 @@ class ConnectionConfig(BaseModel):
     password:  Optional[str] = None
     database:  Optional[str] = None
     file_path: Optional[str] = None
+    warehouse: Optional[str] = None
 
 
 class QueryRequest(BaseModel):
@@ -77,6 +86,7 @@ class QueryRequest(BaseModel):
     question:   str
     model:      Optional[str] = "openrouter"
     use_agent:  Optional[bool] = False
+    session_id: Optional[str] = "default"
 
 
 class QueryResponse(BaseModel):
@@ -95,7 +105,7 @@ class QueryResponse(BaseModel):
     #new model
     chart_type:   Optional[str]            = None
     chart_config: Optional[Dict[str, Any]] = None
-
+    effective_question: Optional[str]      = None
 
 # ── Helper — empty output block ───────────────────────────────
 
@@ -153,6 +163,10 @@ def _engine_guess_reason(sql, trace):
         return "no table in the question matched the schema"
     if re.search(r"\bNone\b", sql):
         return "Unknown column 'None' - no column in the question matched the schema"
+    unresolved = ((trace or {}).get("slots") or {}).get("unresolved") or []
+    if unresolved:
+        return f"Unknown column '{unresolved[0]}' in WHERE clause — did not match any column in schema"
+    unresolved = ((trace or {}).get("slots") or {}).get("unresolved") or []
     return None
 
 
@@ -218,6 +232,10 @@ def api_get_schema(config: ConnectionConfig):
         raise HTTPException(status_code=500, detail=schema["error"])
     return schema
 
+@app.post("/clear-context")
+def api_clear_context(session_id: str = "default"):
+    clear_context(session_id)
+    return {"success": True, "message": f"Cleared context for session '{session_id}'"}
 
 # ── AUTO MODE helpers (K-SQL first, OpenRouter only on trouble) ──
 
@@ -326,6 +344,23 @@ def api_run_query(req: QueryRequest):
 
     logger.info("[QUERY] model=%s question=%s", selected_model, req.question)
 
+    blocked_match = re.search(r"\b(drop|alter|truncate|create|exec|execute)\b", req.question, re.IGNORECASE)
+    if blocked_match:
+        cmd = blocked_match.group(1).upper()
+        logger.warning("[SECURITY] Blocked DDL/EXEC command '%s' in question: %s", cmd, req.question)
+        return QueryResponse(
+            sql=None,
+            explanation="",
+            thinking=[f"[SECURITY GUARD] Blocked forbidden keyword '{cmd}' before SQL generation."],
+            mode="blocked",
+            needs_clarification=True,
+            clarification_questions=[
+                f"I am not allowed to perform '{cmd}' operations. "
+                "For database safety, DROP, ALTER, TRUNCATE, CREATE, and EXEC commands are permanently disabled."
+            ],
+            output=_output("", action="BLOCKED"),
+        )
+
     # Get schema — needed by all models
     schema = get_schema(req.connection)
     if "error" in schema:
@@ -339,16 +374,53 @@ def api_run_query(req: QueryRequest):
         return _auto_query(req, schema, compare=(selected_model == "compare"))
 
     # ══════════════════════════════════════════════════════════
-    #  KEYWORD ENGINE — 100% rule-based, no AI
+    #  KEYWORD ENGINE — 100% rule-based, no AI (+ Multi-Turn Context)
     # ══════════════════════════════════════════════════════════
     if selected_model == "keyword_engine":
         print(">>> BRANCH: keyword_engine")
         logger.info("[BRANCH] keyword_engine")
 
+        session_id = req.session_id or "default"
+        effective_question = req.question
+
+        if is_follow_up(req.question, session_id):
+            ctx = get_context(session_id)
+            if is_chart_only_follow_up(req.question) and ctx.get("last_results"):
+                from visualization_engine import detect_chart_type, build_chart_config
+                new_chart = detect_chart_type(req.question, ctx["last_sql"], ctx["last_columns"])
+                new_config = build_chart_config(new_chart, ctx["last_results"], ctx["last_columns"], ctx["last_sql"])
+                save_context(session_id, ctx["last_question"], ctx["last_sql"], ctx["last_results"], ctx["last_columns"], new_chart)
+                return QueryResponse(
+                    sql=ctx["last_sql"],
+                    results=ctx["last_results"],
+                    columns=ctx["last_columns"],
+                    row_count=len(ctx["last_results"]),
+                    explanation=f"Context: Switched chart to {new_chart} using cached results",
+                    mode="keyword_engine",
+                    chart_type=new_chart,
+                    chart_config=new_config,
+                    effective_question=f"{ctx['last_question']} ({req.question})",
+                    output=_output(ctx["last_sql"]),
+                )
+            effective_question = merge_follow_up(ctx["last_question"], req.question)
+
         sql, explanation, confidence, trace = generate_sql_keywords(
-            req.question, schema, req.connection.db_type
+            effective_question, schema, req.connection.db_type
         )
 
+        # Catch JOIN requested with fewer than 2 matched tables
+        q_l = effective_question.lower()
+        if any(t in q_l for t in ("joined with", "join with", "inner join", "left join", "right join", "full join", "full outer join", "along with")) \
+                and len(trace.get("tables_seen") or []) < 2:
+            return _clarify_response(
+                question=effective_question,
+                schema=schema,
+                error_msg="Missing second table for JOIN",
+                mode="keyword_engine",
+                failed_sql=sql,
+                pipeline_trace=trace,
+            )
+        
         print(f">>> SQL: {sql}")
         print(f">>> CONFIDENCE: {confidence}")
         logger.info("[KEYWORD] sql=%s confidence=%.2f", sql, confidence)
@@ -356,27 +428,68 @@ def api_run_query(req: QueryRequest):
         reason = _engine_guess_reason(sql, trace)
         if reason:
             return _clarify_response(
-                question=req.question,
+                question=effective_question,
                 schema=schema,
                 error_msg=reason,
                 mode="keyword_engine",
                 pipeline_trace=trace,
             )
 
-        return _run_select(req, sql, f"Keyword Engine: {explanation}",
+        resp = _run_select(req, sql, f"Keyword Engine: {explanation}",
                            "keyword_engine", trace, schema=schema)
+        if not resp.needs_clarification:
+            save_context(session_id, effective_question, sql, resp.results, resp.columns, "table")
+        return resp
 
     # ══════════════════════════════════════════════════════════
-    #  visualization model
+    #  visualization model (+ Multi-Turn Context)
     # ══════════════════════════════════════════════════════════
     elif selected_model == "viz_engine":
+        session_id = req.session_id or "default"
+        effective_question = req.question
+
+        if is_follow_up(req.question, session_id):
+            ctx = get_context(session_id)
+            if is_chart_only_follow_up(req.question) and ctx.get("last_results"):
+                from visualization_engine import detect_chart_type, build_chart_config
+                new_chart = detect_chart_type(req.question, ctx["last_sql"], ctx["last_columns"])
+                new_config = build_chart_config(new_chart, ctx["last_results"], ctx["last_columns"], ctx["last_sql"])
+                save_context(session_id, ctx["last_question"], ctx["last_sql"], ctx["last_results"], ctx["last_columns"], new_chart)
+                return QueryResponse(
+                    sql=ctx["last_sql"],
+                    results=ctx["last_results"],
+                    columns=ctx["last_columns"],
+                    row_count=len(ctx["last_results"]),
+                    explanation=f"Context: Switched chart to {new_chart} using cached results",
+                    mode="viz_engine",
+                    chart_type=new_chart,
+                    chart_config=new_config,
+                    effective_question=f"{ctx['last_question']} ({req.question})",
+                    output=_output(ctx["last_sql"]),
+                )
+            effective_question = merge_follow_up(ctx["last_question"], req.question)
+
         sql, explanation, confidence, chart_type, chart_config, trace = generate_sql_with_viz(
-            req.question, schema, req.connection.db_type
+            effective_question, schema, req.connection.db_type
         )
+
+        # Catch JOIN requested with fewer than 2 matched tables
+        q_l = effective_question.lower()
+        if any(t in q_l for t in ("joined with", "join with", "inner join", "left join", "right join", "full join", "full outer join", "along with")) \
+                and len(trace.get("tables_seen") or []) < 2:
+            return _clarify_response(
+                question=effective_question,
+                schema=schema,
+                error_msg="Missing second table for JOIN",
+                mode="keyword_engine",
+                failed_sql=sql,
+                pipeline_trace=trace,
+            )
+
         reason = _engine_guess_reason(sql, trace)
         if reason:
             return _clarify_response(
-                question=req.question,
+                question=effective_question,
                 schema=schema,
                 error_msg=reason,
                 mode="viz_engine",
@@ -385,7 +498,7 @@ def api_run_query(req: QueryRequest):
         result = execute_query(req.connection, sql)
         if "error" in result:
             return _clarify_response(
-                question=req.question,
+                question=effective_question,
                 schema=schema,
                 error_msg=result["error"],
                 mode="viz_engine",
@@ -397,13 +510,17 @@ def api_run_query(req: QueryRequest):
         from visualization_engine import build_chart_config
         if rows and cols and chart_type != "table":
             chart_config = build_chart_config(chart_type, rows, cols, sql)
+
+        save_context(session_id, effective_question, sql, rows, cols, chart_type)
+
         return QueryResponse(
             sql=sql, results=rows, columns=cols,
             row_count=result["row_count"],
             explanation=f"Visualization Engine: {explanation}",
             mode="viz_engine", pipeline_trace=trace,
             chart_type=chart_type, chart_config=chart_config,
-            output={"execution_action":"EXECUTE_DIRECT","generated_sql":sql},
+            effective_question=effective_question,
+            output={"execution_action": "EXECUTE_DIRECT", "generated_sql": sql},
         )
 
     if selected_model == "nlp_engine":

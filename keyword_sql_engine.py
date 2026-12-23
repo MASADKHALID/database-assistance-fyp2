@@ -105,6 +105,11 @@ _MONTH_NAMES_RE = "|".join(MONTHS.keys())
 MONTH_YEAR_PATTERN = re.compile(rf"\b({_MONTH_NAMES_RE})\s+((?:19|20)\d{{2}})\b", re.IGNORECASE)
 MONTH_ONLY_PATTERN = re.compile(rf"\b(?:in|for|month)\s+({_MONTH_NAMES_RE})\b", re.IGNORECASE)
 YEAR_ONLY_PATTERN  = re.compile(r"\b(?:in|for|year)\s+((?:19|20)\d{2})\b", re.IGNORECASE)
+NULL_TRIGGERS = {"null", "missing", "empty", "blank", "unset", "unassigned"}
+NOT_NULL_TRIGGERS = {
+    "not null", "not missing", "not empty", "not blank",
+    "present", "filled", "available", "has value",
+}
 
 
 # ============================================================
@@ -231,31 +236,61 @@ def detect_tables(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) 
 def detect_join(tables_seen: List[str], schema: Dict[str, Any], slots: Dict[str, Any], question: str = "") -> None:
     if len(tables_seen) < 2:
         return
-    # Fix 1: only join when user explicitly writes "joined with"
+
+    # Fix 1: only join when user explicitly writes a join trigger
     # prevents auto-join when column name matches table name
     # e.g. "grouped by PRODUCT_ID" should NOT join products table
     q_lower = question.lower()
     join_triggers = ["joined with", "join with", "with their", "along with"]
+
     # JOIN TYPES: "left/right/full [outer] join[ed] [with] TABLE" is also an explicit trigger
     join_types: Dict[str, str] = {}
     for m in JOIN_TYPE_PATTERN.finditer(question):
         tbl = fuzzy_match(m.group(2), _table_names(schema), threshold=75)
         if tbl:
             join_types[tbl] = f"{m.group(1).upper()} JOIN"
+
     if not any(t in q_lower for t in join_triggers) and not join_types:
         return
+
+    # Priority 1: Explicit join column from prompt
+    # e.g. "show all from atomichabits joined with mybrother by word" or "on word"
+    explicit_col = None
+    m_on = re.search(r"\b(?:by|on)\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", question, re.IGNORECASE)
+    if m_on:
+        explicit_col = m_on.group(1).lower()
+
     base = tables_seen[0]
     for other in tables_seen[1:]:
         found = False
-        for fk in schema["tables"].get(base, {}).get("foreign_keys", []):
-            if fk["references_table"] == other:
+
+        # Priority 1: Explicit "by <col>" / "on <col>" if present in both tables
+        if explicit_col:
+            base_map  = {c.lower(): c for c in _column_names(schema, base)}
+            other_map = {c.lower(): c for c in _column_names(schema, other)}
+            if explicit_col in base_map and explicit_col in other_map:
+                b_col, o_col = base_map[explicit_col], other_map[explicit_col]
                 slots["join"].append({
                     "table": other,
-                    "on": f'{base}.{fk["column"]} = {other}.{fk["references_column"]}',
+                    "on": f"{base}.{b_col} = {other}.{o_col}",
                 })
                 found = True
-                logger.info("[STEP 3 | JOIN] %s -> %s via FK", base, other)
-                break
+                logger.info("[STEP 3 | JOIN] explicit col -> %s.%s = %s.%s",
+                            base, b_col, other, o_col)
+
+        # Priority 2: Foreign key (unchanged — keeps MSSQL working identically)
+        if not found:
+            for fk in schema["tables"].get(base, {}).get("foreign_keys", []):
+                if fk["references_table"] == other:
+                    slots["join"].append({
+                        "table": other,
+                        "on": f'{base}.{fk["column"]} = {other}.{fk["references_column"]}',
+                    })
+                    found = True
+                    logger.info("[STEP 3 | JOIN] %s -> %s via FK", base, other)
+                    break
+
+        # Priority 3: Reverse foreign key
         if not found:
             for fk in schema["tables"].get(other, {}).get("foreign_keys", []):
                 if fk["references_table"] == base:
@@ -266,6 +301,8 @@ def detect_join(tables_seen: List[str], schema: Dict[str, Any], slots: Dict[str,
                     found = True
                     logger.info("[STEP 3 | JOIN] %s -> %s via reverse FK", other, base)
                     break
+
+        # Priority 4: Common column fallback (for Excel/CSV without FKs)
         if not found:
             base_cols  = set(_column_names(schema, base))
             other_cols = set(_column_names(schema, other))
@@ -288,7 +325,6 @@ def detect_join(tables_seen: List[str], schema: Dict[str, Any], slots: Dict[str,
         j["type"] = join_types.get(j["table"], "JOIN")
         if j["type"] != "JOIN":
             logger.info("[STEP 3 | JOIN TYPE] %s -> %s", j["table"], j["type"])
-
 
 # ============================================================
 #  STEP 4 — AGGREGATE TARGET COLUMN
@@ -506,6 +542,17 @@ def detect_where(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -
     def _overlaps(span):
         return any(span[0] < end and span[1] > start for start, end in claimed_spans)
 
+    for trigger in NOT_NULL_TRIGGERS:
+        pattern = re.compile(rf"(\w+)\s+(?:is\s+)?{re.escape(trigger)}\b", re.IGNORECASE)
+        for m in pattern.finditer(q):
+            if _overlaps(m.span()):
+                continue
+            col_match = fuzzy_match(m.group(1), col_names, threshold=75)
+            if col_match:
+                slots["where"].append(f"{col_match} IS NOT NULL")
+                claimed_spans.append(m.span())
+                logger.info("[STEP 9 | WHERE NOT NULL] %s IS NOT NULL", col_match)
+
     # NULL checks first (most specific, no value to parse)
     for trigger in NULL_TRIGGERS:
         pattern = re.compile(rf"(\w+)\s+is\s+{re.escape(trigger.strip())}", re.IGNORECASE)
@@ -556,13 +603,17 @@ def detect_where(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -
             if col_match:
                 raw_val = m.group(2).strip().rstrip(".,;")
                 if op == "LIKE":
-                    # FIX 1: LIKE must use %wildcards%
                     sql_val = f"'%{raw_val}%'"
                 else:
                     sql_val = _sql_literal(raw_val)
                 slots["where"].append(f"{col_match} {op} {sql_val}")
                 claimed_spans.append(m.span())
                 logger.info("[STEP 9 | WHERE] %s %s %s", col_match, op, raw_val)
+            else:
+                raw_col = m.group(1)
+                if raw_col.lower() not in STOP_WORDS and raw_col not in slots["unresolved"]:
+                    slots["unresolved"].append(raw_col)
+                    logger.warning("[STEP 9 | WHERE] Error 101 — unresolved column '%s'", raw_col)
 
 
 def _sql_literal(value: str) -> str:
@@ -688,7 +739,7 @@ def detect_having(question: str, slots: Dict[str, Any]) -> None:
         if op == "LIKE":
             continue
         pattern = re.compile(
-            rf"\b(?:having|with|where)\b[^,.;]*?\b{re.escape(phrase)}\s+(-?\d+(?:\.\d+)?)",
+            rf"\bhaving\b[^,.;]*?\b{re.escape(phrase)}\s+(-?\d+(?:\.\d+)?)",
             re.IGNORECASE,
         )
         m = pattern.search(q)
@@ -734,6 +785,7 @@ def detect_scalar_subquery(question: str, schema: Dict[str, Any], slots: Dict[st
                     slots["where"].append(sub_clause)
                     logger.info("[STEP 11 | SUBQUERY] %s", sub_clause)
                 return
+            
 def detect_multi_aggregates(question: str, schema: Dict[str, Any], slots: Dict[str, Any]) -> None:
     """
     Standalone multi-aggregate block (zero changes to existing single-aggregate code).
@@ -926,6 +978,105 @@ def detect_write_values(question: str, schema: Dict[str, Any], slots: Dict[str, 
         detect_where(question, schema, slots)
 
 
+def detect_multi_join(tables_seen: List[str], schema: Dict[str, Any], slots: Dict[str, Any], question: str = "") -> None:
+    """
+    Standalone multi-table JOIN handler (3+ tables).
+    Leaves existing detect_join() untouched for 2-table queries.
+    Chains each new table against ANY previously joined table via:
+      1) Explicit "by <col>" / "on <col>"
+      2) Foreign Key (base -> other)
+      3) Reverse Foreign Key (other -> base)
+      4) Common column fallback (prefers *_id / id)
+    """
+    if len(tables_seen) < 3:
+        return
+
+    # Reset any partial 2-table join so we build the full chain cleanly
+    slots["join"] = []
+
+    join_types: Dict[str, str] = {}
+    multi_join_re = re.compile(
+        r"\b(inner|left|right|full)\s+(?:outer\s+)?join(?:ed)?\b(?:\s+with)?\s+(\w+)",
+        re.IGNORECASE,
+    )
+    for m in multi_join_re.finditer(question):
+        tbl = fuzzy_match(m.group(2), _table_names(schema), threshold=75)
+        if tbl:
+            join_types[tbl] = f"{m.group(1).upper()} JOIN"
+
+    explicit_col = None
+    m_on = re.search(r"\b(?:by|on)\s+([a-zA-Z_][a-zA-Z0-9_]*)\b", question, re.IGNORECASE)
+    if m_on:
+        explicit_col = m_on.group(1).lower()
+
+    joined_so_far = [tables_seen[0]]
+
+    for other in tables_seen[1:]:
+        found = False
+        j_type = join_types.get(other, "INNER JOIN")
+
+        for base in joined_so_far:
+            # 1) Explicit column
+            if explicit_col:
+                base_map = {c.lower(): c for c in _column_names(schema, base)}
+                other_map = {c.lower(): c for c in _column_names(schema, other)}
+                if explicit_col in base_map and explicit_col in other_map:
+                    slots["join"].append({
+                        "table": other,
+                        "type": j_type,
+                        "on": f"{base}.{base_map[explicit_col]} = {other}.{other_map[explicit_col]}",
+                    })
+                    found = True
+                    break
+
+            # 2) Foreign key (base -> other)
+            for fk in schema.get("tables", {}).get(base, {}).get("foreign_keys", []):
+                if fk["references_table"] == other:
+                    slots["join"].append({
+                        "table": other,
+                        "type": j_type,
+                        "on": f"{base}.{fk['column']} = {other}.{fk['references_column']}",
+                    })
+                    found = True
+                    break
+            if found:
+                break
+
+            # 3) Reverse foreign key (other -> base)
+            for fk in schema.get("tables", {}).get(other, {}).get("foreign_keys", []):
+                if fk["references_table"] == base:
+                    slots["join"].append({
+                        "table": other,
+                        "type": j_type,
+                        "on": f"{other}.{fk['column']} = {base}.{fk['references_column']}",
+                    })
+                    found = True
+                    break
+            if found:
+                break
+
+            # 4) Common column fallback
+            common = set(_column_names(schema, base)) & set(_column_names(schema, other))
+            if common:
+                id_cols = sorted(
+                    [c for c in common if c.lower().endswith("_id") or c.lower() == "id"],
+                    key=len,
+                )
+                join_col = id_cols[0] if id_cols else sorted(common)[0]
+                slots["join"].append({
+                    "table": other,
+                    "type": j_type,
+                    "on": f"{base}.{join_col} = {other}.{join_col}",
+                })
+                found = True
+                break
+
+        if found:
+            joined_so_far.append(other)
+            logger.info("[STEP 3B | MULTI JOIN] %s -> %s", j_type, other)
+        else:
+            logger.warning("[STEP 3B | MULTI JOIN] could not link '%s' to %s", other, joined_so_far)
+
 # ============================================================
 #  BUILD SQL — reads the FINISHED slots dict only. Strict SQL
 #  clause order. No string-replace patching anywhere.
@@ -1064,6 +1215,8 @@ def generate_sql_keywords(question: str, schema: Dict[str, Any], db_type: str) -
 #  "select everything" means BOTH tables, not just the first one.
 # ============================================================
     detect_join(tables_seen, schema, slots, question)
+
+    detect_multi_join(tables_seen, schema, slots, question)
 # ============================================================
 #  STEP 4 — AGGREGATE TARGET COLUMN
 #  Finds the column immediately after the matched aggregate
